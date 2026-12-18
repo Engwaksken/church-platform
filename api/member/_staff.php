@@ -50,6 +50,8 @@ function mapi_service_choices(mysqli $conn): array
     $seen = [];
     $out = [];
     foreach ($options as $o) {
+        $o = member_service_name($o);
+        if ($o === '') continue;
         $k = strtolower($o);
         if (isset($seen[$k])) continue;
         $seen[$k] = true;
@@ -291,7 +293,8 @@ function mapi_pledge_member_filters(mysqli $conn): array
     }
     if (mapi_column($conn, 'members', 'service_attended')) {
         $select .= ', m.service_attended';
-        $service = trim((string)($_GET['service'] ?? ''));
+        $service = member_service_name(trim((string)($_GET['service'] ?? '')));
+        if ($service !== '') member_fields_fix_service_names($conn);
         if ($service !== '') { $cond[] = 'TRIM(m.service_attended)=?'; $types .= 's'; $params[] = $service; }
     } else {
         $select .= ", '' AS service_attended";

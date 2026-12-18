@@ -13,6 +13,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../config/config.php';
 require_once __DIR__ . '/../../includes/member-content-functions.php';
 require_once __DIR__ . '/_lib.php';
+require_once __DIR__ . '/../../includes/member-fields.php';
 require_once __DIR__ . '/_auth.php';
 require_once __DIR__ . '/_staff.php';
 require_once __DIR__ . '/../../includes/pledge-types.php';
@@ -485,7 +486,7 @@ function mapi_action_update_profile(mysqli $conn): never
     $input = mapi_input();
     $email = mb_strtolower(mapi_str($input, 'email', 120));
     $phone = mapi_str($input, 'phone', 25);
-    $service = mapi_str($input, 'service_attended', 120);
+    $service = member_service_name(mapi_str($input, 'service_attended', 120));
     $zoneId = (int)($input['church_zone_id'] ?? 0);
     $zoneId = $zoneId > 0 ? $zoneId : null;
 
