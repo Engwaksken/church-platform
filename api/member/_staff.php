@@ -251,8 +251,16 @@ function mapi_action_record_collection(mysqli $conn): never
         if ($amount > $balance) mapi_fail(422, 'Payment exceeds the remaining pledge balance of ' . number_format($balance) . '.');
         // Same receipt number shape as the website (e.g. RCP-20261031-213503-042).
         $receipt = 'RCP-' . date('Ymd-His') . '-' . random_int(100, 999);
-        $st = $conn->prepare('INSERT INTO pledge_payments (pledge_id,amount,paid_on,method,receipt_no,notes) VALUES (?,?,?,?,?,?)');
-        $st->bind_param('idssss', $pledgeId, $amount, $date, $method, $receipt, $notes); $st->execute(); $id = $st->insert_id; $st->close();
+        if (mapi_column($conn, 'pledge_payments', 'recorded_by')) {
+            // Who saved the payment, as on the website.
+            $recordedBy = (int)$auth['user_id'];
+            $st = $conn->prepare('INSERT INTO pledge_payments (pledge_id,amount,paid_on,method,receipt_no,notes,recorded_by) VALUES (?,?,?,?,?,?,?)');
+            $st->bind_param('idssssi', $pledgeId, $amount, $date, $method, $receipt, $notes, $recordedBy);
+        } else {
+            $st = $conn->prepare('INSERT INTO pledge_payments (pledge_id,amount,paid_on,method,receipt_no,notes) VALUES (?,?,?,?,?,?)');
+            $st->bind_param('idssss', $pledgeId, $amount, $date, $method, $receipt, $notes);
+        }
+        $st->execute(); $id = $st->insert_id; $st->close();
         mapi_recalc_pledge($conn, $pledgeId);
     }
     mapi_ok(['message' => 'Collection recorded.', 'id' => (int)$id, 'receipt_no' => $receipt]);
@@ -441,7 +449,7 @@ function mapi_action_pledge_detail(mysqli $conn): never
 function mapi_action_save_pledge(mysqli $conn): never
 {
     mapi_require_method('POST');
-    mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
+    $auth = mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
     $input = mapi_input();
     $memberId = (int)($input['member_id'] ?? 0);
     $projectId = (int)($input['project_id'] ?? 0);
@@ -478,6 +486,7 @@ function mapi_action_save_pledge(mysqli $conn): never
         if ($type !== 'Project') $projectId = 0;
     }
     $cols['project_id'] = ['i', $projectId > 0 ? $projectId : null];
+    if (mapi_column($conn, 'pledges', 'recorded_by')) $cols['recorded_by'] = ['i', (int)$auth['user_id']];
     $names = array_keys($cols);
     $stmt = $conn->prepare('INSERT INTO pledges (`' . implode('`,`', $names) . '`) VALUES (' . implode(',', array_fill(0, count($names), '?')) . ')');
     $types = implode('', array_column($cols, 0));
