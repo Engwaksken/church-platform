@@ -146,7 +146,7 @@ function mapi_clear_failures(mysqli $conn, string $identifier): void
 /* ------------------------------------------------------------------ members and tokens */
 
 /**
- * Active account that signs in with $identifier: a membership or pledge number first, otherwise the
+ * Active account that signs in with $identifier: a membership number first, otherwise the
  * website username or email of any active user (staff, leaders, admins, and members too).
  * Returns user_id, password, member_id (0 when the user has no active member record), full_name,
  * email and role; null when nothing matches or the value is ambiguous.
@@ -175,23 +175,21 @@ function mapi_find_account(mysqli $conn, string $identifier): ?array
 }
 
 /**
- * Active member account whose membership number or pledge number matches $identifier.
+ * Active member account whose membership number matches $identifier. Pledge numbers do not sign in.
  * Returns null when nothing matches, or when the value matches two different members.
  */
 function mapi_find_member_account(mysqli $conn, string $identifier): ?array
 {
-    $pledgeClause = mapi_column($conn, 'members', 'pledge_no') ? ' OR m.pledge_no=?' : '';
-    $params = $pledgeClause ? [$identifier, $identifier] : [$identifier];
     $rows = mapi_rows(
         $conn,
         "SELECT u.id AS user_id, u.password, m.id AS member_id
          FROM members m JOIN users u ON u.id=m.user_id
-         WHERE (m.member_no=?$pledgeClause)
+         WHERE m.member_no=?
            AND LOWER(TRIM(COALESCE(u.status,'Active')))='active'
            AND LOWER(TRIM(COALESCE(m.status,'Active')))='active'
          LIMIT 2",
-        str_repeat('s', count($params)),
-        $params
+        's',
+        [$identifier]
     );
     return count($rows) === 1 ? $rows[0] : null;
 }
@@ -256,6 +254,20 @@ function mapi_auth(mysqli $conn): array
         'member_id' => (int)$session['member_id'],
         'role' => strtolower(trim((string)$session['role'])),
     ];
+}
+
+/** True for a login whose website role is something other than plain member (staff, leaders, admins). */
+function mapi_has_other_role(string $role): bool
+{
+    $role = strtolower(trim($role));
+    return $role !== '' && $role !== 'member';
+}
+
+/** The user's active member record, or 0 when there is none. */
+function mapi_member_id_for_user(mysqli $conn, int $userId): int
+{
+    $row = mapi_row($conn, "SELECT id FROM members WHERE user_id=? AND LOWER(TRIM(COALESCE(status,'Active')))='active' ORDER BY id LIMIT 1", 'i', [$userId]);
+    return (int)($row['id'] ?? 0);
 }
 
 /** Stops with 403 for staff accounts that have no member record. */

@@ -3,9 +3,9 @@ declare(strict_types=1);
 
 /**
  * Church mobile app API. Call as api/member/?action=<name>.
- * Every active website user can sign in: members with their membership or pledge number (or username/email)
- * and portal password; staff without a member record with their username or email, password and a code
- * emailed to them. Then send "Authorization: Bearer <token>" on every other request.
+ * Every active website user can sign in with their membership number, username or email and password
+ * (pledge numbers do not sign in). Plain members go straight in; any account with another website role
+ * (staff, leaders, admins), member or not, also confirms with a code emailed to it. Then send "Authorization: Bearer <token>" on every other request.
  * Members only read their own records and published church content; staff tools follow the permissions
  * assigned on the website (Users > Permissions).
  */
@@ -113,7 +113,7 @@ function mapi_action_login(mysqli $conn): never
     $identifier = mapi_str($input, 'identifier', 190);
     $password = (string)($input['password'] ?? '');
     $device = mapi_str($input, 'device_name', 120);
-    if ($identifier === '' || $password === '') mapi_fail(422, 'Enter your membership number, pledge number, username or email, and your password.');
+    if ($identifier === '' || $password === '') mapi_fail(422, 'Enter your membership number, username or email, and your password.');
 
     $key = mb_substr(mb_strtolower($identifier), 0, 80);
     if (mapi_is_locked($conn, $key)) mapi_fail(429, 'Too many failed attempts. Please wait ' . MAPI_LOCK_MINUTES . ' minutes and try again.');
@@ -137,8 +137,10 @@ function mapi_action_login(mysqli $conn): never
         }
     }
 
-    // Members sign straight in; other accounts confirm with a code emailed to them, as on the website.
-    if ($memberId > 0) mapi_signed_in($conn, (int)$account['user_id'], $memberId, $device);
+    // Plain members sign straight in; members with another role and staff confirm with an emailed code.
+    if ($memberId > 0 && !mapi_has_other_role((string)($account['role'] ?? ''))) {
+        mapi_signed_in($conn, (int)$account['user_id'], $memberId, $device);
+    }
     $pending = mapi_start_login_code($conn, $account, $device);
     mapi_ok([
         'requires_code' => true,
@@ -149,7 +151,7 @@ function mapi_action_login(mysqli $conn): never
     ]);
 }
 
-/** Second step of a staff sign-in: the emailed code. */
+/** Second step of a sign-in for staff and members with another role: the emailed code. */
 function mapi_action_verify_login_code(mysqli $conn): never
 {
     mapi_require_method('POST');
@@ -174,7 +176,9 @@ function mapi_action_verify_login_code(mysqli $conn): never
     $stmt->bind_param('i', $id);
     $stmt->execute();
     $stmt->close();
-    mapi_signed_in($conn, (int)$pending['user_id'], 0, (string)($pending['device_name'] ?? ''));
+    // A member with another role keeps their member record, so their own giving and profile still show.
+    $userId = (int)$pending['user_id'];
+    mapi_signed_in($conn, $userId, mapi_member_id_for_user($conn, $userId), (string)($pending['device_name'] ?? ''));
 }
 
 /** Emails a new code for a pending staff sign-in (at most once a minute). */
@@ -262,7 +266,7 @@ function mapi_action_change_password(mysqli $conn): never
 }
 
 /**
- * Sends a 6-digit reset code to the phone and email on file for a membership or pledge number, username or email.
+ * Sends a 6-digit reset code to the phone and email on file for a membership number, username or email.
  * The reply is the same whether or not it matched, so it cannot be used to find valid accounts.
  */
 function mapi_action_forgot_password(mysqli $conn): never
@@ -270,7 +274,7 @@ function mapi_action_forgot_password(mysqli $conn): never
     mapi_require_method('POST');
     if (!mapi_table($conn, 'member_api_password_resets')) mapi_fail(503, 'Password reset is not set up yet. Please contact the church office.');
     $identifier = mapi_str(mapi_input(), 'identifier', 190);
-    if ($identifier === '') mapi_fail(422, 'Enter your membership number, pledge number, username or email.');
+    if ($identifier === '') mapi_fail(422, 'Enter your membership number, username or email.');
 
     $key = mb_substr(mb_strtolower($identifier), 0, 80);
     $ip = mapi_client_ip();
@@ -597,7 +601,8 @@ function mapi_action_dashboard(mysqli $conn): never
         'account' => mapi_account($conn, $auth),
         'verses' => mc_dashboard_verses($conn, 3),
         'pledges' => $pledges,
-        'work' => mapi_work_summary($conn, $auth),
+        // An object even when empty: PHP would send an empty array as [], which the app cannot read as a map.
+        'work' => (object)mapi_work_summary($conn, $auth),
         'announcements' => array_slice(mapi_published_announcements($conn), 0, 3),
         'programs' => array_slice(mapi_upcoming_programs($conn), 0, 3),
     ]);

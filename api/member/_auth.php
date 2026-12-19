@@ -76,8 +76,8 @@ function mapi_send_reset_code(mysqli $conn, array $contacts, string $code): bool
 /* ------------------------------------------------------------------ staff sign-in codes */
 
 /**
- * Staff without a member record confirm each sign-in with a 6-digit code emailed to them, as on the
- * website. Returns the challenge the app sends back with the code, and the masked email.
+ * Any account with a website role besides member (staff, leaders, admins, with or without a member
+ * record) confirms each sign-in with a 6-digit code emailed to it, as on the website. Returns the challenge the app sends back with the code, and the masked email.
  */
 function mapi_start_login_code(mysqli $conn, array $account, string $device): array
 {
