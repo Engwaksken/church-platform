@@ -11,7 +11,7 @@ function mf_e($value): string
     return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 }
 
-/** Token for the small member actions (Amen, "I have read it"). */
+/** Token for the small member actions (Amen, and the daily reading). */
 function member_csrf(): string
 {
     if (empty($_SESSION['word_csrf'])) $_SESSION['word_csrf'] = bin2hex(random_bytes(32));

@@ -177,19 +177,23 @@ function mc_daily_word(mysqli $conn, ?array $verses = null): array
     return $pool[$day % count($pool)];
 }
 
-/** Records that the member read the Word today. False until database/member_word_reads.sql has been run. */
+/** Records that the member read the Word for Today, and says their Amen to it. False when reading days are not set up. */
 function mc_mark_word_read(mysqli $conn, int $memberId): bool
 {
     if ($memberId <= 0 || !access_table_exists($conn, 'member_word_reads')) return false;
     $today = church_now()->format('Y-m-d');
-    $stmt = $conn->prepare('INSERT IGNORE INTO member_word_reads(member_id,read_on) VALUES(?,?)');
-    $stmt->bind_param('is', $memberId, $today);
-    $ok = $stmt->execute();
-    $stmt->close();
-    return $ok;
+    $queries = ['INSERT IGNORE INTO member_word_reads(member_id,read_on) VALUES(?,?)'];
+    if (access_table_exists($conn, 'member_amens')) $queries[] = "INSERT IGNORE INTO member_amens(member_id,item_key,item_type) VALUES(?,?,'word')";
+    foreach ($queries as $sql) {
+        $stmt = $conn->prepare($sql);
+        $stmt->bind_param('is', $memberId, $today);
+        $stmt->execute();
+        $stmt->close();
+    }
+    return true;
 }
 
-/** The member's reading: this week (Sunday to Saturday), days in a row and a short message; null when not set up. */
+/** The member's reading: this week (Sunday to Saturday), days in a row, this month, in all and a short message; null when not set up. */
 function mc_word_reading(mysqli $conn, int $memberId): ?array
 {
     if ($memberId <= 0 || !access_table_exists($conn, 'member_word_reads')) return null;
@@ -209,7 +213,9 @@ function mc_word_reading(mysqli $conn, int $memberId): ?array
     }
     if ($streak >= 2) $message = $readToday ? "$streak days in a row. Keep going!" : "$streak days in a row. Read today to keep going.";
     else $message = $readToday ? 'Well done. See you again tomorrow!' : 'Take a moment with God today.';
-    return ['read_today' => $readToday, 'streak' => $streak, 'message' => $message, 'week' => $week];
+    $month = count(array_filter(array_keys($read), static fn($date) => str_starts_with((string)$date, $now->format('Y-m'))));
+    $total = (int)(mc_member_rows($conn, 'SELECT COUNT(*) AS days FROM member_word_reads WHERE member_id=?', $memberId)[0]['days'] ?? 0);
+    return ['read_today' => $readToday, 'streak' => $streak, 'message' => $message, 'week' => $week, 'month' => $month, 'total' => $total];
 }
 
 /** The next church programs and events, soonest first. */
@@ -411,5 +417,71 @@ function mc_toggle_amen(mysqli $conn, int $memberId, string $type, string $key):
     $stmt->bind_param('ssi', $type, $key, $memberId);
     $stmt->execute();
     $stmt->close();
+    // Amen to the Word also records the day's reading. Taking the Amen back keeps it.
+    if ($type === 'word' && !$mine) mc_mark_word_read($conn, $memberId);
     return mc_amens($conn, $memberId, $type, [$key])[$key];
+}
+
+/**
+ * Daily Word reading of active members, per zone, over the last $period days.
+ * ['from','days' (counted from the first reading ever recorded),'daily' (date => readers),'total','zones' (lowest rate first)].
+ * Members without a zone are zone 0.
+ */
+function mc_reading_by_zone(mysqli $conn, int $period): array
+{
+    $now = church_now();
+    $today = $now->format('Y-m-d');
+    $from = $now->modify('-' . ($period - 1) . ' days')->format('Y-m-d');
+    $first = $conn->query('SELECT MIN(read_on) FROM member_word_reads')->fetch_row()[0] ?? null;
+    $from = max($from, min((string)($first ?? $today), $today));
+    $days = (int)(new DateTimeImmutable($from))->diff(new DateTimeImmutable($today))->days + 1;
+
+    $daily = [];
+    for ($i = 0; $i < $days; $i++) $daily[(new DateTimeImmutable($from))->modify("+$i days")->format('Y-m-d')] = 0;
+    $result = $conn->query("SELECT r.read_on, COUNT(*) AS readers FROM member_word_reads r JOIN members m ON m.id=r.member_id AND COALESCE(m.status,'Active')='Active' WHERE r.read_on BETWEEN '$from' AND '$today' GROUP BY r.read_on");
+    foreach ($result as $row) $daily[$row['read_on']] = (int)$row['readers'];
+
+    $names = [];
+    if (access_table_exists($conn, 'church_zones')) {
+        $result = $conn->query("SELECT z.id, z.zone_name, z.status, COALESCE(l.full_name,'') AS leader FROM church_zones z LEFT JOIN members l ON l.id=z.leader_member_id");
+        foreach ($result as $row) $names[(int)$row['id']] = $row;
+    }
+    $blank = ['members' => 0, 'today' => 0, 'readers' => 0, 'reads' => 0, 'no_login' => 0];
+    $total = $blank;
+    $zones = [];
+    foreach ($names as $id => $row) if ($row['status'] === 'Active') $zones[$id] = ['id' => $id, 'name' => $row['zone_name'], 'leader' => $row['leader']] + $blank;
+    $result = $conn->query("SELECT COALESCE(m.church_zone_id,0) AS zone_id, COUNT(*) AS members, SUM(COALESCE(r.today,0)) AS today, SUM(r.member_id IS NOT NULL) AS readers,
+            COALESCE(SUM(r.days_read),0) AS `reads`, SUM(COALESCE(m.user_id,0)=0) AS no_login
+        FROM members m LEFT JOIN (SELECT member_id, COUNT(*) AS days_read, MAX(read_on='$today') AS today FROM member_word_reads WHERE read_on BETWEEN '$from' AND '$today' GROUP BY member_id) r ON r.member_id=m.id
+        WHERE COALESCE(m.status,'Active')='Active' GROUP BY COALESCE(m.church_zone_id,0)");
+    foreach ($result as $row) {
+        // A zone that was deleted counts as no zone.
+        $id = isset($names[(int)$row['zone_id']]) ? (int)$row['zone_id'] : 0;
+        $zones[$id] ??= ['id' => $id, 'name' => $names[$id]['zone_name'] ?? 'No zone', 'leader' => $names[$id]['leader'] ?? ''] + $blank;
+        foreach (array_keys($blank) as $key) {
+            $zones[$id][$key] += (int)$row[$key];
+            $total[$key] += (int)$row[$key];
+        }
+    }
+    foreach ($zones as &$zone) $zone['rate'] = $zone['members'] ? (int)round($zone['reads'] / ($zone['members'] * $days) * 100) : 0;
+    unset($zone);
+    // Zones without members go last.
+    usort($zones, static fn($a, $b) => [$a['members'] === 0, $a['rate'], $a['name']] <=> [$b['members'] === 0, $b['rate'], $b['name']]);
+    return compact('from', 'days', 'daily', 'total', 'zones');
+}
+
+/** Active members of a zone (0: without one) and their reading since $from, least first. */
+function mc_reading_members(mysqli $conn, int $zoneId, string $from): array
+{
+    $inZone = $zoneId > 0 ? 'm.church_zone_id=?'
+        : (access_table_exists($conn, 'church_zones') ? '(?=0 AND NOT EXISTS (SELECT 1 FROM church_zones z WHERE z.id=m.church_zone_id))' : '?=0');
+    $stmt = $conn->prepare("SELECT m.full_name, m.member_no, m.phone, COALESCE(m.user_id,0)>0 AS has_login, SUM(r.read_on>=? AND r.read_on<=?) AS days_read, MAX(r.read_on=?) AS read_today, MAX(r.read_on) AS last_read
+        FROM members m LEFT JOIN member_word_reads r ON r.member_id=m.id
+        WHERE COALESCE(m.status,'Active')='Active' AND $inZone GROUP BY m.id ORDER BY days_read, m.full_name");
+    $today = church_now()->format('Y-m-d');
+    $stmt->bind_param('sssi', $from, $today, $today, $zoneId);
+    $stmt->execute();
+    $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+    return $rows;
 }

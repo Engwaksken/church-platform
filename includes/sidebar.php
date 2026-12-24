@@ -1769,6 +1769,7 @@ $memberId =
             || sidebar_can('prayers.manage')
             || sidebar_can('order_of_service.manage')
             || sidebar_can('hymns.manage')
+            || sidebar_can('word_reading.view')
         ): ?>
 
         <?php sidebar_section(
@@ -1850,6 +1851,18 @@ $memberId =
             $cur,
             'hymns.php',
             'hymns.manage'
+        );
+
+
+        navLink(
+            $sidebarBaseUrl .
+            'worship_resources/word-reading.php',
+            'fa-book-open-reader',
+            'Daily Word Reading',
+            $dir,
+            $cur,
+            'word-reading.php',
+            'word_reading.view'
         );
 
         ?>

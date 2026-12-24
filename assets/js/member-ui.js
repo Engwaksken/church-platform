@@ -93,7 +93,7 @@
     document.querySelector('[data-feed-search]')?.addEventListener('input', (event) => {
         const query = event.target.value.trim().toLowerCase();
         let shown = 0;
-        document.querySelectorAll('.mf-post[data-search]').forEach((post) => {
+        document.querySelectorAll('.mf-post[data-search], .nb-note[data-search]').forEach((post) => {
             post.hidden = !post.dataset.search.includes(query);
             if (!post.hidden) shown++;
         });

@@ -6,9 +6,9 @@ requireLogin();
 require_once __DIR__ . '/../includes/member-content-functions.php';
 require_once __DIR__ . '/../includes/member-feed.php';
 
-// "I have read it" on this page and the home page.
+// "Amen, I have read it" on this page and the home page.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (is_member_user() && member_csrf_ok()) {
+    if (member_csrf_ok()) {
         mc_mark_word_read($conn, current_member_id());
     }
     redirect(BASE_URL . (($_POST['back'] ?? '') === 'home' ? 'dashboard.php' : 'member/daily-word.php'));
@@ -21,11 +21,22 @@ require_permission('member.worship.view');
 
 $verses = mc_dashboard_verses($conn, 31);
 $today = array_shift($verses);
+$reading = mc_word_reading($conn, current_member_id());
 include __DIR__ . '/../includes/sidebar.php';
 ?>
 <div class="main-content"><?php include __DIR__ . '/../includes/topbar.php'; ?><div class="content-area">
 <div class="page-header"><div><h2><i class="fas fa-book-bible"></i> Word for Today</h2><p class="text-muted">Read it, think about it, and pray with it today.</p></div></div>
-<?php member_word_card($today, mc_word_reading($conn, current_member_id()), mc_word_amen($conn, current_member_id()), false); ?>
+<?php member_word_card($today, $reading, mc_word_amen($conn, current_member_id()), false); ?>
+<?php if ($reading): ?>
+<h3 class="mh-title" id="progress">My progress</h3>
+<?php mp_render_stats([
+    ['label' => 'Days in a row', 'value' => $reading['streak'], 'icon' => 'fa-fire'],
+    ['label' => 'Read this week', 'value' => count(array_filter($reading['week'], fn($d) => $d['read'])), 'icon' => 'fa-calendar-week'],
+    ['label' => 'Read this month', 'value' => $reading['month'], 'icon' => 'fa-calendar-days'],
+    ['label' => 'Days read in all', 'value' => $reading['total'], 'icon' => 'fa-book-bible'],
+]); ?>
+<p class="mw-privacy">Tap "Amen, I have read it" each day to record your reading. Your church leaders can see which days you read, so they can encourage you.</p>
+<?php endif; ?>
 <?php if ($verses): ?><h3 class="mh-title">More verses</h3><?php endif; ?>
 <?php foreach ($verses as $verse): ?>
 <details class="word-card">
