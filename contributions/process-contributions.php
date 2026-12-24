@@ -55,7 +55,8 @@ try {
     $action = $_SERVER['REQUEST_METHOD'] === 'POST' ? post('action') : getv('action', 'list');
 
     if ($action === 'list') {
-        $sql = contribution_select_sql() . " ORDER BY c.contributed_on DESC, c.id DESC";
+        $sunday = finance_scope_date();
+        $sql = contribution_select_sql() . ($sunday !== null ? " WHERE DATE(c.contributed_on)='$sunday'" : '') . " ORDER BY c.contributed_on DESC, c.id DESC";
         $res = $conn->query($sql);
         $items = [];
         while ($row = $res->fetch_assoc()) $items[] = $row;

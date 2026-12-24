@@ -8,7 +8,6 @@ $isMember = function_exists('is_member_user') && is_member_user();
 if ($isMember) {
     $memberId = current_member_id();
     $member = null;
-    $activeGateways = [];
     $activeDepartmentCount = 0;
     $upcomingProgramCount = 0;
     $attendanceCount = 0;
@@ -23,11 +22,6 @@ if ($isMember) {
             $member = $stmt->get_result()->fetch_assoc() ?: null;
             $stmt->close();
         }
-    }
-
-    if (function_exists('access_table_exists') && access_table_exists($conn, 'payment_gateways')) {
-        $result = $conn->query("SELECT gateway_type,gateway_name,provider_name,account_number,phone_number,merchant_code,currency FROM payment_gateways WHERE is_active=1 ORDER BY sort_order,gateway_name LIMIT 3");
-        if ($result) while ($row = $result->fetch_assoc()) $activeGateways[] = $row;
     }
 
     if ($memberId > 0 && access_table_exists($conn, 'department_members') && access_table_exists($conn, 'departments')) {
@@ -54,7 +48,8 @@ if ($isMember) {
     }
 
     require_once 'includes/member-content-functions.php';
-    $dashboardVerses = mc_dashboard_verses($conn);
+    $word = mc_daily_word($conn);
+    $latestService = mc_service_summaries($conn, $memberId, 1)[0] ?? null;
 
     include 'includes/header.php';
     include 'includes/sidebar.php';
@@ -71,16 +66,33 @@ if ($isMember) {
                 <i class="fas fa-church"></i>
             </div>
 
-            <?php if ($dashboardVerses): ?>
-                <div class="member-verses">
-                    <?php foreach ($dashboardVerses as $i => $verse): ?>
-                        <figure class="member-verse<?= $i === 0 ? ' featured' : '' ?>">
-                            <?php if ($i === 0): ?><small><i class="fas fa-book-bible"></i> <?= $verse['display_date'] === date('Y-m-d') ? 'Verse of the Day' : 'Bible Verse' ?></small><?php endif; ?>
-                            <blockquote><?= h((string)$verse['verse_text']) ?></blockquote>
-                            <figcaption><?= h((string)$verse['reference']) ?> <span>(<?= h((string)$verse['translation']) ?>)</span></figcaption>
-                        </figure>
-                    <?php endforeach; ?>
+            <section class="member-word">
+                <small><i class="fas fa-book-bible"></i> The Word for Today &middot; <?= church_now()->format('l, j F Y') ?></small>
+                <?php if ($word): ?>
+                    <blockquote><?= h($word['verse_text']) ?></blockquote>
+                    <p class="member-word-ref"><?= h($word['reference']) ?> <span>(<?= h($word['translation']) ?>)</span></p>
+                    <?php if ($word['reflection'] !== ''): ?><h4>Reflection</h4><p><?= nl2br(h($word['reflection'])) ?></p><?php endif; ?>
+                    <?php if ($word['prayer_point'] !== ''): ?><h4>Prayer</h4><p><?= nl2br(h($word['prayer_point'])) ?></p><?php endif; ?>
+                <?php else: ?>
+                    <p>Today&rsquo;s verse has not been published yet. You can still pray with the prayer guide.</p>
+                <?php endif; ?>
+                <div class="member-word-actions">
+                    <a class="btn btn-primary btn-sm" href="<?= h(BASE_URL.'member/daily-word.php') ?>"><i class="fas fa-book-open"></i> Earlier verses</a>
+                    <a class="btn btn-outline-primary btn-sm" href="<?= h(BASE_URL.'member/prayers.php') ?>"><i class="fas fa-praying-hands"></i> Prayer Guide</a>
+                    <a class="btn btn-outline-primary btn-sm" href="<?= h(BASE_URL.'member/notebook.php') ?>"><i class="fas fa-pen"></i> Write a note</a>
                 </div>
+            </section>
+
+            <?php if ($latestService): ?>
+            <section class="member-word member-service">
+                <small><i class="fas fa-church"></i> Service Summary &middot; <?= h(date('l, j F Y', strtotime($latestService['service_date']))) ?></small>
+                <h3><?= h($latestService['theme'] !== '' ? $latestService['theme'] : $latestService['title']) ?></h3>
+                <?php if ($latestService['preacher'] !== ''): ?><p class="member-word-ref"><span>Preacher:</span> <?= h($latestService['preacher']) ?></p><?php endif; ?>
+                <?php foreach (['readings' => 'Readings', 'lessons' => 'What we learnt', 'recommendations' => 'Live it this week'] as $key => $label): if ($latestService[$key] === '') continue; ?>
+                    <h4><?= h($label) ?></h4><p><?= nl2br(h($latestService[$key])) ?></p>
+                <?php endforeach; ?>
+                <div class="member-word-actions"><a class="btn btn-primary btn-sm" href="<?= h(BASE_URL.'member/service-summary.php') ?>"><i class="fas fa-list"></i> All service summaries</a></div>
+            </section>
             <?php endif; ?>
 
             <div class="stats-grid module-stats-grid">
@@ -91,51 +103,25 @@ if ($isMember) {
             </div>
 
             <div class="member-quick-grid">
-                <a href="<?= h(BASE_URL.'member/giving.php') ?>"><i class="fas fa-hand-holding-heart"></i><span>My Giving</span></a>
+                <a href="<?= h(BASE_URL.'member/service-summary.php') ?>"><i class="fas fa-book-open"></i><span>Service Summaries</span></a>
+                <a href="<?= h(BASE_URL.'member/order-of-service.php') ?>"><i class="fas fa-list-ol"></i><span>Order of Service</span></a>
+                <a href="<?= h(BASE_URL.'member/hymns.php') ?>"><i class="fas fa-music"></i><span>Church Songs</span></a>
+                <a href="<?= h(BASE_URL.'member/services.php') ?>"><i class="fas fa-video"></i><span>Live &amp; Recorded Services</span></a>
                 <a href="<?= h(BASE_URL.'member/children.php') ?>"><i class="fas fa-child"></i><span>My Children</span></a>
                 <a href="<?= h(BASE_URL.'member/attendance.php') ?>"><i class="fas fa-calendar-check"></i><span>My Attendance</span></a>
                 <a href="<?= h(BASE_URL.'member/appointments.php') ?>"><i class="fas fa-calendar-check"></i><span>My Appointments</span></a>
-                <a href="<?= h(BASE_URL.'member/pledges.php') ?>"><i class="fas fa-handshake"></i><span>My Pledges</span></a>
-                <a href="<?= h(BASE_URL.'member/prayers.php') ?>"><i class="fas fa-praying-hands"></i><span>Prayer Guide</span></a>
                 <a href="<?= h(BASE_URL.'member/events.php') ?>"><i class="fas fa-calendar-alt"></i><span>Church Events</span></a>
                 <a href="<?= h(BASE_URL.'member/event-certificates.php') ?>"><i class="fas fa-certificate"></i><span>Event Certificates (<?= number_format($eventCertificateCount) ?>)</span></a>
                 <a href="<?= h(BASE_URL.'member/projects.php') ?>"><i class="fas fa-project-diagram"></i><span>Projects</span></a>
-                <a href="<?= h(BASE_URL.'member/order-of-service.php') ?>"><i class="fas fa-list-ol"></i><span>Order of Service</span></a>
-                <a href="<?= h(BASE_URL.'member/hymns.php') ?>"><i class="fas fa-music"></i><span>Church Songs</span></a>
                 <a href="<?= h(BASE_URL.'member/tips.php?dept=health') ?>"><i class="fas fa-heart-pulse"></i><span>Health Tips</span></a>
                 <a href="<?= h(BASE_URL.'member/tips.php?dept=education') ?>"><i class="fas fa-graduation-cap"></i><span>Education Tips</span></a>
+                <a href="<?= h(BASE_URL.'member/giving.php') ?>"><i class="fas fa-handshake"></i><span>My Pledges &amp; Support</span></a>
                 <a href="<?= h(BASE_URL.'member/profile.php') ?>"><i class="fas fa-user-circle"></i><span>My Profile</span></a>
-            </div>
-
-            <div class="card mt-3">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <span><i class="fas fa-credit-card"></i> Payment Gateways</span>
-                    <a class="btn btn-sm btn-primary" href="<?= h(BASE_URL.'member/payment-gateways.php') ?>">View All</a>
-                </div>
-                <div class="card-body">
-                    <?php if (!$activeGateways): ?>
-                        <div class="alert alert-info mb-0">Payment gateways have not yet been published.</div>
-                    <?php else: ?>
-                        <div class="dashboard-gateway-grid">
-                            <?php foreach ($activeGateways as $g):
-                                $value = $g['gateway_type']==='bank' ? $g['account_number'] : ($g['gateway_type']==='mobile_money' ? $g['phone_number'] : $g['merchant_code']);
-                                $label = $g['gateway_type']==='bank' ? 'Account' : ($g['gateway_type']==='mobile_money' ? 'Mobile Money' : 'Merchant Code');
-                            ?>
-                                <div class="dashboard-gateway">
-                                    <small><?= h((string)$g['provider_name']) ?></small>
-                                    <strong><?= h((string)$g['gateway_name']) ?></strong>
-                                    <span><?= h($label) ?>: <b><?= h((string)$value) ?></b></span>
-                                    <em><?= h((string)$g['currency']) ?></em>
-                                </div>
-                            <?php endforeach; ?>
-                        </div>
-                    <?php endif; ?>
-                </div>
             </div>
         </div>
     </div>
     <style>
-    .member-welcome{display:flex;justify-content:space-between;align-items:center;padding:22px 24px;border-radius:14px;background:linear-gradient(135deg,#4a1e8f,#7b3fcf);color:#fff;margin-bottom:20px}.member-welcome h3{margin:0 0 5px}.member-welcome p{margin:0}.member-welcome i{font-size:48px;opacity:.28}.member-quick-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.member-quick-grid a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;min-height:105px;border:1px solid #e1e4e8;border-radius:12px;background:#fff;text-decoration:none;color:#222;box-shadow:0 4px 12px rgba(20,30,40,.04)}.member-quick-grid a:hover{border-color:#4a1e8f;color:#4a1e8f}.member-quick-grid i{font-size:24px}.dashboard-gateway-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.dashboard-gateway{position:relative;padding:15px;border:1px solid #e1e4e8;border-radius:10px;background:#fafafa}.dashboard-gateway small,.dashboard-gateway span{display:block;color:#68707d}.dashboard-gateway strong{display:block;margin:4px 0 8px}.dashboard-gateway em{position:absolute;right:12px;top:12px;font-style:normal;font-weight:700;color:#4a1e8f}.member-verses{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:20px}.member-verse{margin:0;padding:16px 18px;border:1px solid #e1e4e8;border-left:4px solid #4a1e8f;border-radius:12px;background:#fff}.member-verse.featured{grid-column:1/-1;background:#f7f3fd}.member-verse small{display:block;margin-bottom:6px;color:#4a1e8f;font-weight:700;text-transform:uppercase;font-size:11px}.member-verse blockquote{margin:0 0 8px;white-space:pre-wrap;font-size:15px;line-height:1.6;font-style:italic}.member-verse.featured blockquote{font-size:17px}.member-verse figcaption{font-weight:700;color:#333}.member-verse figcaption span{font-weight:400;color:#68707d}
+    .member-welcome{display:flex;justify-content:space-between;align-items:center;padding:22px 24px;border-radius:14px;background:linear-gradient(135deg,#4a1e8f,#7b3fcf);color:#fff;margin-bottom:20px}.member-welcome h3{margin:0 0 5px}.member-welcome p{margin:0}.member-welcome i{font-size:48px;opacity:.28}.member-quick-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.member-quick-grid a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;min-height:105px;border:1px solid #e1e4e8;border-radius:12px;background:#fff;text-decoration:none;color:#222;box-shadow:0 4px 12px rgba(20,30,40,.04)}.member-quick-grid a:hover{border-color:#4a1e8f;color:#4a1e8f}.member-quick-grid i{font-size:24px}.member-word{margin-bottom:20px;padding:20px 24px;border:1px solid #e1e4e8;border-left:4px solid #4a1e8f;border-radius:12px;background:#f7f3fd}.member-service{background:#fff}.member-word small{display:block;margin-bottom:10px;color:#4a1e8f;font-weight:700}.member-word blockquote{margin:0 0 8px;font-size:19px;line-height:1.6;font-style:italic;white-space:pre-wrap}.member-word h3{margin:0 0 6px}.member-word h4{margin:14px 0 4px;font-size:15px}.member-word p{margin:0;line-height:1.65}.member-word .member-word-ref{font-weight:700}.member-word-ref span{font-weight:400;color:#68707d}.member-word-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.member-dashboard .module-stats-grid{margin-bottom:20px}
     </style>
     <?php require_once 'includes/footer.php';
     exit;

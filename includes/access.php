@@ -55,7 +55,7 @@ function enforce_member_read_only():void{
 function permission_for_request():string{
     $path=strtolower(str_replace('\\','/',parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)?:''));
     if(str_contains($path,'/member/')){
-        $map=['prayers'=>'member.worship.view','tips'=>'member.tips.view','hymns'=>'member.worship.view','order-of-service'=>'member.worship.view','children'=>'member.children.view','church'=>'member.church.view','giving'=>'member.giving.view','projects'=>'member.projects.view','programs'=>'member.programs.view','services'=>'member.services.view','announcements'=>'member.announcements.view','annual-theme'=>'member.theme.view','harvests'=>'member.harvests.view','notebook'=>'member.profile.view','appointments'=>'member.appointments.view','contact'=>'member.profile.view','attendance'=>'member.attendance.view','event-certificates'=>'events.view','events'=>'events.view','profile'=>'member.profile.view','payment-gateways'=>'member.payment_gateways.view','payment'=>'member.payments.view'];
+        $map=['daily-word'=>'member.worship.view','service-summary'=>'member.services.view','prayers'=>'member.worship.view','tips'=>'member.tips.view','hymns'=>'member.worship.view','order-of-service'=>'member.worship.view','children'=>'member.children.view','church'=>'member.church.view','giving'=>'member.giving.view','projects'=>'member.projects.view','programs'=>'member.programs.view','services'=>'member.services.view','announcements'=>'member.announcements.view','annual-theme'=>'member.theme.view','harvests'=>'member.harvests.view','notebook'=>'member.profile.view','appointments'=>'member.appointments.view','contact'=>'member.profile.view','attendance'=>'member.attendance.view','event-certificates'=>'events.view','events'=>'events.view','profile'=>'member.profile.view','payment-gateways'=>'member.payment_gateways.view','payment'=>'member.payments.view'];
         foreach($map as $n=>$p)if(str_contains($path,$n))return $p;
     }
     $map=['/procurement/'=>'dashboard.view','/appointments/'=>'dashboard.view','/members/'=>'members.view','/baptism/'=>'baptism.view','/sunday_school/'=>'sunday_school.view','/youth/'=>'youth.view','/zones/'=>'zones.view','/departments/'=>'departments.view','/fathers_union/'=>'fathers_union.view','/mothers_union/'=>'mothers_union.view','/offertory/'=>'offertory.view','/tithe/'=>'tithe.view','/thanksgiving/'=>'thanksgiving.view','/pledges/'=>'pledges.view','/contributions/'=>'contributions.view','/good_samaritan/'=>'good_samaritan.view','/projects/'=>'projects.view','/fundraising/'=>'fundraising.view','/bulk_messages/'=>'bulk_messages.view','/attendance/'=>'attendance.view','/events/'=>'events.view','/missions/'=>'missions.view','/church_assets/'=>'church_assets.view','/reports/'=>'reports.view','/settings/'=>'settings.manage','/users/'=>'users.manage'];
@@ -66,4 +66,129 @@ function member_union_status(mysqli $conn,string $table,int $memberId):bool{
     if($memberId<=0||!access_table_exists($conn,$table))return false;
     $safe=preg_replace('/[^a-z0-9_]/i','',$table);$st=$conn->prepare("SELECT 1 FROM `$safe` WHERE member_id=? AND COALESCE(status,'Active')='Active' LIMIT 1");
     if(!$st)return false;$st->bind_param('i',$memberId);$st->execute();$ok=(bool)$st->get_result()->fetch_row();$st->close();return $ok;
+}
+
+/*
+ * ---------------------------------------------------------------- who may see church money
+ *
+ * Top leaders (finance.view_all on Users > Permissions; administrators always) see every record and total.
+ * Everyone else who records collections, such as wardens, sees only the entries dated on the latest Sunday.
+ * Members see no church finances, only their own pledges and their project and event contributions.
+ */
+
+/** Collection modules: folder => [table, date column]. */
+const FINANCE_COLLECTIONS = [
+    'offertory'      => ['offertory', 'service_date'],
+    'tithe'          => ['tithe', 'tithe_date'],
+    'thanksgiving'   => ['thanksgiving', 'thanksgiving_date'],
+    'good_samaritan' => ['good_samaritan', 'given_on'],
+    'contributions'  => ['contributions', 'contributed_on'],
+];
+
+/** Report pages open to staff who are not top leaders; every other page in reports/ is for top leaders. */
+const NON_FINANCIAL_REPORTS = ['index.php', 'members_report.php', 'youth_report.php', 'attendance_report.php', 'warden_weekly.php'];
+
+function can_view_financials(): bool
+{
+    global $conn;
+    if (empty($_SESSION['user_id']) || is_member_user()) return false;
+    $role = strtolower((string)($_SESSION['role'] ?? ''));
+    if ($role === 'admin') return true;
+    static $ready = null;
+    if ($ready === null) {
+        $ready = false;
+        if (isset($conn) && $conn instanceof mysqli && access_table_exists($conn, 'permissions')) {
+            $found = $conn->query("SELECT 1 FROM permissions WHERE permission_key='finance.view_all' LIMIT 1");
+            $ready = $found && $found->num_rows > 0;
+        }
+    }
+    // Until database/word_and_finance_access.sql is run, only the treasurer (and administrators) count.
+    return $ready ? current_user_can('finance.view_all') : $role === 'treasurer';
+}
+
+/** The time at the church. The server's own clock may be on another timezone, which would change the day at the wrong hour. */
+function church_now(): DateTimeImmutable
+{
+    return new DateTimeImmutable('now', new DateTimeZone('Africa/Kampala'));
+}
+
+/** The latest Sunday: today on a Sunday, otherwise the one before. */
+function finance_sunday(): string
+{
+    $now = church_now();
+    return $now->modify('-' . $now->format('w') . ' days')->format('Y-m-d');
+}
+
+/** The only date this user may see collections for, or null when they may see everything. */
+function finance_scope_date(): ?string
+{
+    return can_view_financials() ? null : finance_sunday();
+}
+
+/** Notice for collection pages limited to one Sunday; '' for top leaders. */
+function finance_scope_notice(): string
+{
+    $date = finance_scope_date();
+    if ($date === null) return '';
+    return '<div class="alert alert-info finance-scope-notice"><span><i class="fas fa-circle-info"></i> Showing Sunday '
+        . date('j F Y', strtotime($date)) . ' only. Entries you save with another date are kept, but only church leaders can see them.</span></div>';
+}
+
+function deny_access(string $message): never
+{
+    http_response_code(403);
+    $ajax = strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest'
+        || str_contains(strtolower($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json');
+    if ($ajax) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'message' => $message]);
+    } else {
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!doctype html><html><head><meta charset="utf-8"><title>Access denied</title></head><body style="font-family:Arial;padding:40px"><h2>Access denied</h2><p>'
+            . htmlspecialchars($message) . '</p><p><a href="' . htmlspecialchars(BASE_URL . 'dashboard.php') . '">Return to dashboard</a></p></body></html>';
+    }
+    exit;
+}
+
+/**
+ * Called by requireLogin(), so it also covers the endpoints and receipts that do not load the page header.
+ * Uses the script that is really running, not the address typed in the browser.
+ */
+function enforce_finance_access(): void
+{
+    global $conn;
+    $script = strtolower(str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? '')));
+    $file = basename($script);
+    $dir = basename(dirname($script));
+    $leadersOnly = 'Only church leaders with access to the finances can open this.';
+
+    if (isset(FINANCE_COLLECTIONS[$dir])) {
+        require_permission($dir . '.view');
+        $sunday = finance_scope_date();
+        if ($sunday === null) return;
+        if ($file === 'download_member_receipts.php') deny_access($leadersOnly);
+        [$table, $dateColumn] = FINANCE_COLLECTIONS[$dir];
+        foreach ([$_GET, $_POST] as $input) {
+            foreach (['id', 'tithe_id'] as $key) {
+                $id = (int)($input[$key] ?? 0);
+                if ($id <= 0) continue;
+                $stmt = $conn->prepare("SELECT 1 FROM `$table` WHERE id=? AND DATE(`$dateColumn`)=? LIMIT 1");
+                $stmt->bind_param('is', $id, $sunday);
+                $stmt->execute();
+                $allowed = (bool)$stmt->get_result()->fetch_row();
+                $stmt->close();
+                if (!$allowed) deny_access('You can only open entries for Sunday ' . date('j F Y', strtotime($sunday)) . '.');
+            }
+        }
+    } elseif ($dir === 'expenses') {
+        if (!can_view_financials()) deny_access($leadersOnly);
+    } elseif ($dir === 'reports') {
+        require_permission('reports.view');
+        if (!in_array($file, NON_FINANCIAL_REPORTS, true) && !can_view_financials()) deny_access($leadersOnly);
+    } elseif ($dir === 'pledges') {
+        require_permission('pledges.view');
+        if ($file === 'statistics.php' && !can_view_financials()) deny_access($leadersOnly);
+    } elseif ($dir === 'fundraising') {
+        require_permission('fundraising.view');
+    }
 }

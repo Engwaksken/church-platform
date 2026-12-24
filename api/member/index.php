@@ -47,6 +47,8 @@ try {
         case 'update_profile':  mapi_action_update_profile($conn); break;
         case 'update_photo':    mapi_action_update_photo($conn); break;
         case 'dashboard':       mapi_action_dashboard($conn); break;
+        case 'daily_word':      mapi_action_daily_word($conn); break;
+        case 'service_summaries': mapi_action_service_summaries($conn); break;
         case 'giving':          mapi_action_giving($conn); break;
         case 'pledges':         mapi_action_pledges($conn); break;
         case 'role_tools':      mapi_action_role_tools($conn); break;
@@ -447,8 +449,8 @@ function mapi_action_notifications(mysqli $conn): never
     $auth = mapi_auth($conn);
     if ($auth['member_id'] <= 0) mapi_ok(['items' => [], 'unread' => 0]);
     mapi_require_notifications($conn);
-    $items = mapi_rows($conn, 'SELECT id, category, title, body, created_at, read_at FROM member_notifications
-        WHERE member_id=? ORDER BY id DESC LIMIT 100', 'i', [$auth['member_id']]);
+    $items = mapi_rows($conn, "SELECT id, category, title, body, created_at, read_at FROM member_notifications
+        WHERE member_id=? AND ref_key NOT LIKE 'tithe:%' AND ref_key NOT LIKE 'thanksgiving:%' ORDER BY id DESC LIMIT 100", 'i', [$auth['member_id']]);
     $unread = 0;
     foreach ($items as &$n) {
         $n['id'] = (int)$n['id'];
@@ -600,12 +602,28 @@ function mapi_action_dashboard(mysqli $conn): never
         'member' => mapi_profile($conn, $auth),
         'account' => mapi_account($conn, $auth),
         'verses' => mc_dashboard_verses($conn, 3),
+        'service_summary' => mc_service_summaries($conn, $memberId, 1)[0] ?? null,
         'pledges' => $pledges,
         // An object even when empty: PHP would send an empty array as [], which the app cannot read as a map.
         'work' => (object)mapi_work_summary($conn, $auth),
         'announcements' => array_slice(mapi_published_announcements($conn), 0, 3),
         'programs' => array_slice(mapi_upcoming_programs($conn), 0, 3),
     ]);
+}
+
+/** The Word for today and recent verses. */
+function mapi_action_daily_word(mysqli $conn): never
+{
+    mapi_auth($conn);
+    $verses = mc_dashboard_verses($conn, 31);
+    mapi_ok(['today' => $verses[0] ?? null, 'items' => array_slice($verses, 1)]);
+}
+
+/** What was taught at recent services. */
+function mapi_action_service_summaries(mysqli $conn): never
+{
+    $auth = mapi_auth($conn);
+    mapi_ok(['items' => mc_service_summaries($conn, $auth['member_id'], 50)]);
 }
 
 /* ------------------------------------------------------------------ giving */
@@ -616,11 +634,11 @@ function mapi_action_giving(mysqli $conn): never
     mapi_require_member($auth, 'Giving history is for member accounts.');
     // Each giving type mapped to: table, date column, amount column, reference and description columns.
     $types = [
-        'tithe'         => ['tithe', 'tithe_date', 'amount', 'receipt_no', "CONCAT_WS(' ', 'Tithe', period_month, period_year)"],
-        'thanksgiving'  => ['thanksgiving', 'thanksgiving_date', 'amount', 'receipt_no', 'COALESCE(NULLIF(reason,\'\'), item_description)'],
         'contributions' => ['contributions', 'contributed_on', 'amount', 'receipt_no', 'notes'],
     ];
-    $type = (string)($_GET['type'] ?? 'tithe');
+    $type = (string)($_GET['type'] ?? 'contributions');
+    // Members follow their pledges, projects and events only; older app versions still ask for these.
+    if (in_array($type, ['tithe', 'thanksgiving', 'offertory', 'good_samaritan'], true)) mapi_fail(403, 'This giving is between you and God, so it is not shown here. See your pledges and contributions instead.');
     if (!isset($types[$type])) mapi_fail(422, 'Unknown giving type.');
     [$table, $date, $amount, $reference, $description] = $types[$type];
     if (!mapi_table($conn, $table)) mapi_ok(['type' => $type, 'total' => 0, 'items' => []]);

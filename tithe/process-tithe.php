@@ -260,6 +260,14 @@ try {
             $params[] = $member;
         }
 
+        // Not a top leader: only the latest Sunday, whatever filters were sent.
+        $sunday = finance_scope_date();
+        if ($sunday !== null) {
+            $where = ['DATE(t.tithe_date) = ?'];
+            $types = 's';
+            $params = [$sunday];
+        }
+
         $sql = "
             SELECT
                 t.*,

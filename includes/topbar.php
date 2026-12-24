@@ -644,7 +644,8 @@ if (!$isMember) {
 
         <?php if ($canViewReports): ?>
 
-            <a
+            <?php if (can_view_financials()): ?>
+        <a
                 href="<?= topbar_h(
                     BASE_URL . 'reports/finance.php'
                 ) ?>"
@@ -660,6 +661,7 @@ if (!$isMember) {
                     Finance
                 </span>
             </a>
+        <?php endif; ?>
 
 
             <a

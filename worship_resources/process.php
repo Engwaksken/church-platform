@@ -45,7 +45,17 @@ function wr_save_verse(mysqli $conn, ?array $existing, string $status, ?string $
         $stmt->bind_param('ssssssii', $reference, $text, $translation, $displayDate, $status, $publishedAt, $uid, $uid);
     }
     if (!$stmt->execute()) throw new RuntimeException($stmt->error);
+    $id = $existing ? (int)$existing['id'] : (int)$stmt->insert_id;
     $stmt->close();
+    // Added by database/word_and_finance_access.sql; the form only sends them once the columns exist.
+    if (isset($_POST['reflection'], $_POST['prayer_point'])) {
+        $reflection = mc_post_text('reflection', 'Reflection', 5000) ?: null;
+        $prayer = mc_post_text('prayer_point', 'Prayer', 1000) ?: null;
+        $stmt = $conn->prepare('UPDATE bible_verses SET reflection=?, prayer_point=? WHERE id=?');
+        $stmt->bind_param('ssi', $reflection, $prayer, $id);
+        if (!$stmt->execute()) throw new RuntimeException($stmt->error);
+        $stmt->close();
+    }
 }
 
 function wr_save_prayer(mysqli $conn, ?array $existing, string $status, ?string $publishedAt, int $uid): void

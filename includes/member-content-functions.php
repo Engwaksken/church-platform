@@ -126,24 +126,95 @@ function mc_format_date(?string $value, string $format = 'd M Y'): string
     return $timestamp === false ? '-' : date($format, $timestamp);
 }
 
-/**
- * Published Bible verses for the member dashboard: today's verse first, then the most
- * recently scheduled earlier verses, then undated ones. Future-dated verses stay hidden.
- */
-function mc_dashboard_verses(mysqli $conn, int $limit = 3): array
+/** Published verses that may be shown today, newest scheduled first, undated ones last. */
+function mc_published_verses(mysqli $conn): array
 {
     if (!access_table_exists($conn, 'bible_verses')) return [];
-    $stmt = $conn->prepare(
-        "SELECT reference, verse_text, translation, display_date
-         FROM bible_verses
-         WHERE status='Published' AND (display_date IS NULL OR display_date<=CURDATE())
-         ORDER BY (display_date=CURDATE()) DESC, display_date IS NULL, display_date DESC, published_at DESC, id DESC
-         LIMIT ?"
+    $result = $conn->query(
+        "SELECT * FROM bible_verses
+         WHERE status='Published' AND (display_date IS NULL OR display_date<='" . church_now()->format('Y-m-d') . "')
+         ORDER BY display_date IS NULL, display_date DESC, published_at DESC, id DESC"
     );
-    if (!$stmt) return [];
-    $stmt->bind_param('i', $limit);
-    $stmt->execute();
-    $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
-    $stmt->close();
-    return $rows;
+    $verses = [];
+    while ($result && $row = $result->fetch_assoc()) {
+        // reflection and prayer_point are added by database/word_and_finance_access.sql.
+        $verses[] = [
+            'id' => (int)$row['id'],
+            'reference' => (string)$row['reference'],
+            'verse_text' => (string)$row['verse_text'],
+            'translation' => (string)$row['translation'],
+            'display_date' => $row['display_date'],
+            'reflection' => trim((string)($row['reflection'] ?? '')),
+            'prayer_point' => trim((string)($row['prayer_point'] ?? '')),
+        ];
+    }
+    return $verses;
+}
+
+/**
+ * The Word for today: the verse scheduled for today or, when none is, a different one each day from the
+ * undated verses (or the earlier scheduled ones), so members always have something new to read.
+ */
+function mc_daily_word(mysqli $conn, ?array $verses = null): ?array
+{
+    $verses ??= mc_published_verses($conn);
+    $today = church_now()->format('Y-m-d');
+    foreach ($verses as $verse) if ($verse['display_date'] === $today) return $verse;
+    $pool = array_values(array_filter($verses, fn($v) => $v['display_date'] === null)) ?: $verses;
+    if (!$pool) return null;
+    usort($pool, fn($a, $b) => $a['id'] <=> $b['id']);
+    $day = (int)(new DateTimeImmutable('1970-01-01'))->diff(new DateTimeImmutable($today))->days;
+    return $pool[$day % count($pool)];
+}
+
+/** Verses for the dashboards and the app: the Word for today first, then other recent ones. */
+function mc_dashboard_verses(mysqli $conn, int $limit = 3): array
+{
+    $verses = mc_published_verses($conn);
+    $today = mc_daily_word($conn, $verses);
+    if ($today === null) return [];
+    $others = array_filter($verses, fn($v) => $v['id'] !== $today['id']);
+    return array_slice(array_merge([$today], array_values($others)), 0, $limit);
+}
+
+/**
+ * Summaries of past services for members, newest first: theme, readings, lessons and recommendations.
+ * Drafts, cancelled services and services for departments the member is not in are left out.
+ */
+function mc_service_summaries(mysqli $conn, int $memberId, int $limit = 20): array
+{
+    if (!access_table_exists($conn, 'church_services')) return [];
+    $columns = [];
+    $result = $conn->query('SHOW COLUMNS FROM church_services');
+    while ($result && $row = $result->fetch_assoc()) $columns[(string)$row['Field']] = true;
+
+    $audience = '';
+    if (isset($columns['audience']) && access_table_exists($conn, 'church_service_departments') && access_table_exists($conn, 'department_members')) {
+        $audience = " AND (s.audience<>'Selected Departments' OR EXISTS (SELECT 1 FROM church_service_departments sd
+            JOIN department_members dm ON dm.dept_id=sd.department_id WHERE sd.service_id=s.id AND dm.member_id=" . $memberId . '))';
+    }
+    $result = $conn->query("SELECT s.* FROM church_services s
+        WHERE s.service_date<='" . church_now()->format('Y-m-d') . "' AND s.status NOT IN ('Draft','Cancelled','Upcoming')$audience
+        ORDER BY s.service_date DESC, s.service_time DESC, s.id DESC LIMIT 200");
+    $summaries = [];
+    while ($result && $row = $result->fetch_assoc()) {
+        $recording = trim((string)($row['recording_path'] ?? $row['recording_link'] ?? ''));
+        if ($recording !== '' && !preg_match('~^https?://~i', $recording)) $recording = BASE_URL . ltrim($recording, '/');
+        $summary = [
+            'id' => (int)$row['id'],
+            'title' => (string)$row['service_title'],
+            'service_type' => (string)($row['service_type'] ?? ''),
+            'service_date' => (string)$row['service_date'],
+            'preacher' => trim((string)($row['preacher'] ?? '')),
+            'theme' => trim((string)($row['theme'] ?? '')),
+            'readings' => trim((string)($row['readings'] ?? '')),
+            'lessons' => trim((string)($row['lessons_learnt'] ?? '')),
+            'recommendations' => trim((string)($row['recommendations'] ?? $row['recommendation_message'] ?? '')),
+            'recording_url' => $recording,
+        ];
+        if ($summary['theme'] . $summary['readings'] . $summary['lessons'] . $summary['recommendations'] === '') continue;
+        $summaries[] = $summary;
+        if (count($summaries) >= $limit) break;
+    }
+    return $summaries;
 }

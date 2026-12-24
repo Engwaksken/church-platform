@@ -1,0 +1,14 @@
+.word-card{margin-bottom:14px;padding:18px 22px;border:1px solid #e1e4e8;border-radius:12px;background:#fff}
+.word-today{border-left:4px solid #4a1e8f;background:#f7f3fd}
+.word-card small{display:block;margin-bottom:10px;color:#4a1e8f;font-weight:700}
+.word-card blockquote{margin:0 0 8px;font-size:17px;line-height:1.6;font-style:italic;white-space:pre-wrap}
+.word-today blockquote{font-size:21px}
+.word-card summary{cursor:pointer;font-weight:700;font-size:16px}
+.word-card summary span{margin-left:6px;color:#68707d;font-weight:400;font-size:13px}
+.word-card[open] summary{margin-bottom:12px}
+.word-card h4{margin:14px 0 4px;font-size:15px}
+.word-card p{margin:0;line-height:1.65}
+.word-ref{font-weight:700}
+.word-ref span{font-weight:400;color:#68707d}
+.word-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.word-heading{margin:22px 0 12px;font-size:18px}

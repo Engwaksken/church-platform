@@ -74,6 +74,28 @@ if (mn_has_table($conn, 'department_tips')) {
     }
 }
 
+// Service summaries (lessons from the last two weeks' services), once they are published.
+if (mn_has_table($conn, 'church_services') && mn_has_column($conn, 'church_services', 'lessons_learnt')) {
+    $byAudience = mn_has_column($conn, 'church_services', 'audience') ? " AND audience<>'Selected Departments'" : '';
+    $rows = mn_rows($conn, "SELECT id, service_title, theme, lessons_learnt FROM church_services
+        WHERE status NOT IN ('Draft','Cancelled','Upcoming') AND service_date BETWEEN CURDATE() - INTERVAL 14 DAY AND CURDATE()
+        AND TRIM(COALESCE(lessons_learnt,''))<>''$byAudience");
+    foreach ($rows as $s) {
+        $item('word', 'service_summary:' . $s['id'], 'Service summary: ' . (trim((string)$s['theme']) ?: $s['service_title']), $short($s['lessons_learnt']));
+    }
+}
+
+// The Word for today, each morning from 6 am at the church.
+require_once __DIR__ . '/../includes/access.php';
+if (!$init && (int)church_now()->format('G') >= 6) {
+    require_once __DIR__ . '/../includes/member-content-functions.php';
+    $word = mc_daily_word($conn);
+    if ($word) {
+        $item('word', 'daily_word:' . church_now()->format('Y-m-d'), 'Word for today: ' . $word['reference'],
+            $short($word['verse_text'], 400) . ($word['reflection'] !== '' ? "\n\n" . $short($word['reflection'], 300) : ''));
+    }
+}
+
 // Day-before reminders, sent from 8 am. Not recorded on the first run, so tomorrow's still go out.
 if (!$init && (int)date('G') >= 8) {
     if (mn_has_table($conn, 'church_programs')) {
@@ -124,9 +146,8 @@ foreach ($pledgePayments as $pay) {
     $queued++;
 }
 
+// Tithe, thanksgiving, offertory and Good Samaritan giving is not shown to members, so it is not notified here.
 $givingTypes = [
-    'tithe' => ['Tithe', 'tithe_date'],
-    'thanksgiving' => ['Thanksgiving', 'thanksgiving_date'],
     'contributions' => ['Contribution', 'contributed_on'],
 ];
 foreach ($givingTypes as $table => [$label, $dateCol]) {

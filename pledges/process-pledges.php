@@ -599,6 +599,8 @@ try {
                 LEFT JOIN members m ON m.id=p.member_id $memberJoin
                 WHERE pp.paid_on>='$monthStart' AND pp.paid_on<'$monthEnd' AND p.status<>'Cancelled'$memberAnd")['t'] ?? 0)
             : 0.0;
+        // Money totals over time are for top leaders; others still get the counts.
+        if (!can_view_financials()) $stats = array_diff_key($stats, array_flip(['total', 'paid', 'this_year', 'last_year', 'paid_this_month']));
         pj(true, '', ['items' => $rows, 'stats' => $stats ?: []]);
     }
 
@@ -613,6 +615,11 @@ try {
         if ($from !== '' || $to !== '') {
             $monthStart = $from !== '' ? $from : '1900-01-01';
             $monthEnd = (new DateTimeImmutable($to !== '' ? $to : date('Y-m-d')))->modify('+1 day')->format('Y-m-d');
+        }
+        $sunday = finance_scope_date();
+        if ($sunday !== null) {
+            $monthStart = $sunday;
+            $monthEnd = (new DateTimeImmutable($sunday))->modify('+1 day')->format('Y-m-d');
         }
         [$memberSelect, $memberJoin, $memberConds] = pledge_member_filters();
         $memberAnd = $memberConds ? ' AND '.implode(' AND ', $memberConds) : '';

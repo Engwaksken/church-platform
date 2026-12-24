@@ -111,6 +111,9 @@ try {
         $to = trim((string)tg_input('to', date('Y-m-d')));
         if ($from === '') $from = date('Y-m-01');
         if ($to === '') $to = date('Y-m-d');
+        // Not a top leader: only the latest Sunday, and no totals over time.
+        $sunday = finance_scope_date();
+        if ($sunday !== null) $from = $to = $sunday;
 
         $sql = "SELECT t.*, m.full_name AS member_name, m.member_no
                 FROM thanksgiving t
@@ -133,6 +136,10 @@ try {
         $stmt->execute();
         $period = $stmt->get_result()->fetch_assoc();
         $stmt->close();
+
+        if ($sunday !== null) {
+            tg_json(true, '', ['items' => $items, 'stats' => ['period_total' => (float)($period['total'] ?? 0), 'period_records' => (int)($period['records'] ?? 0)]]);
+        }
 
         $year = $conn->query("SELECT COALESCE(SUM(amount),0) total, COUNT(*) records FROM thanksgiving WHERE YEAR(thanksgiving_date)=YEAR(CURDATE())")->fetch_assoc();
         $month = $conn->query("SELECT COALESCE(SUM(amount),0) total, COUNT(*) records FROM thanksgiving WHERE YEAR(thanksgiving_date)=YEAR(CURDATE()) AND MONTH(thanksgiving_date)=MONTH(CURDATE())")->fetch_assoc();

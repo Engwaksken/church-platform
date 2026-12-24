@@ -299,6 +299,14 @@ function mapi_user_can(mysqli $conn, int $userId, string $permission): bool
     return $cache[$key] = (bool)mapi_row($conn, "SELECT 1 AS allowed FROM permissions p $joins WHERE p.permission_key=? AND $allowed=1 LIMIT 1", $types, $params);
 }
 
+/** Top leaders, who see totals over time; the same rule as can_view_financials() on the website. */
+function mapi_can_view_financials(mysqli $conn, int $userId): bool
+{
+    $user = mapi_row($conn, 'SELECT role FROM users WHERE id=? LIMIT 1', 'i', [$userId]);
+    $ready = mapi_table($conn, 'permissions') && mapi_row($conn, "SELECT id FROM permissions WHERE permission_key='finance.view_all' LIMIT 1");
+    return $ready ? mapi_user_can($conn, $userId, 'finance.view_all') : in_array(strtolower(trim((string)($user['role'] ?? ''))), ['admin', 'treasurer'], true);
+}
+
 /** Collection tools and the website permission each needs. */
 function mapi_role_tool_permissions(): array
 {

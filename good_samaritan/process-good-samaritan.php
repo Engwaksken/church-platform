@@ -53,7 +53,7 @@ try {
     $action = $_SERVER['REQUEST_METHOD'] === 'POST' ? gs_post('action') : gs_get('action', 'list');
 
     if ($action === 'list') {
-        $res = $conn->query(gs_select_sql() . " ORDER BY g.given_on DESC, g.id DESC");
+        $res = $conn->query(gs_select_sql() . (($sunday = finance_scope_date()) !== null ? " WHERE DATE(g.given_on)='$sunday'" : '') . " ORDER BY g.given_on DESC, g.id DESC");
         $items = [];
         while ($row = $res->fetch_assoc()) $items[] = $row;
         gs_json(true, '', ['items' => $items]);

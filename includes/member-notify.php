@@ -14,12 +14,13 @@ const MN_CHANNELS = ['push', 'email', 'sms'];
 function mn_categories(): array
 {
     return [
+        'word'          => ['label' => 'Word of God', 'description' => 'The Word for today each morning, and new service summaries', 'push' => 1, 'email' => 0, 'sms' => 0],
         'announcements' => ['label' => 'Announcements', 'description' => 'New church announcements', 'push' => 1, 'email' => 1, 'sms' => 0],
         'events'        => ['label' => 'Events', 'description' => 'New church events', 'push' => 1, 'email' => 1, 'sms' => 0],
         'programs'      => ['label' => 'Upcoming programs', 'description' => 'New programs and services', 'push' => 1, 'email' => 1, 'sms' => 0],
         'tips'          => ['label' => 'Health and education tips', 'description' => 'New tips from the departments', 'push' => 1, 'email' => 1, 'sms' => 0],
         'pledges'       => ['label' => 'Pledges', 'description' => 'When a pledge is recorded for you or fully paid', 'push' => 1, 'email' => 1, 'sms' => 0],
-        'payments'      => ['label' => 'Payments received', 'description' => 'Pledge payments, tithe, thanksgiving and contributions', 'push' => 1, 'email' => 1, 'sms' => 0],
+        'payments'      => ['label' => 'Payments received', 'description' => 'Pledge payments and project contributions', 'push' => 1, 'email' => 1, 'sms' => 0],
         // cron/weekly_pledge_reminders.php already texts pledge reminders, so SMS here is off by default.
         'reminders'     => ['label' => 'Reminders', 'description' => 'Pledge balance on Saturday morning (and a push on Sunday before service), and programs and events the day before', 'push' => 1, 'email' => 1, 'sms' => 0],
     ];

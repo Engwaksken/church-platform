@@ -67,6 +67,8 @@ function mapi_work_summary(mysqli $conn, array $auth): array
 {
     $summary = [];
     $uid = $auth['user_id'];
+    // Every figure here is a total over time, so it is for top leaders only.
+    if (!mapi_can_view_financials($conn, $uid)) return $summary;
     if (mapi_user_can($conn, $uid, 'pledges.view') && mapi_table($conn, 'pledges')) {
         $row = mapi_row($conn, "SELECT COALESCE(SUM(amount_pledged),0) pledged, COALESCE(SUM(amount_paid),0) paid,
             SUM(status IN ('Pending','Partial')) open_count FROM pledges WHERE status<>'Cancelled'");
@@ -337,7 +339,7 @@ function mapi_action_pledge_options(mysqli $conn): never
  */
 function mapi_action_staff_pledges(mysqli $conn): never
 {
-    mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
+    $auth = mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
     if (!mapi_table($conn, 'pledges')) mapi_ok(['items' => [], 'total' => 0, 'page' => 1, 'pages' => 1, 'stats' => []]);
     [$memberSelect, $memberJoin, $cond, $types, $params] = mapi_pledge_member_filters($conn);
     $memberCond = $cond;
@@ -418,6 +420,7 @@ function mapi_action_staff_pledges(mysqli $conn): never
     $out['this_year'] = (float)($yearStats['this_year'] ?? 0);
     $out['last_year'] = (float)($yearStats['last_year'] ?? 0);
     $out['paid_this_month'] = $paidThisMonth;
+    if (!mapi_can_view_financials($conn, $auth['user_id'])) $out = array_diff_key($out, array_flip(['total', 'paid', 'balance', 'this_year', 'last_year', 'paid_this_month']));
     mapi_ok([
         'items' => array_map('mapi_pledge_row', $items),
         'total' => $total,
@@ -504,7 +507,7 @@ function mapi_action_save_pledge(mysqli $conn): never
 /** Pledge payments received in a month (YYYY-MM, default this month) or a date range, with zone and service filters. */
 function mapi_action_pledge_payments(mysqli $conn): never
 {
-    mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
+    $auth = mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
     $month = trim((string)($_GET['month'] ?? ''));
     if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) $month = date('Y-m');
     if (!mapi_table($conn, 'pledge_payments')) mapi_ok(['items' => [], 'month' => $month, 'total' => 0]);
@@ -515,6 +518,10 @@ function mapi_action_pledge_payments(mysqli $conn): never
     if (($from !== '' && mapi_valid_date($from)) || ($to !== '' && mapi_valid_date($to))) {
         $start = mapi_valid_date($from) ? $from : '1900-01-01';
         $end = date('Y-m-d', strtotime((mapi_valid_date($to) ? $to : date('Y-m-d')) . ' +1 day'));
+    }
+    if (!mapi_can_view_financials($conn, $auth['user_id'])) {
+        $start = finance_sunday();
+        $end = date('Y-m-d', strtotime($start . ' +1 day'));
     }
     [$memberSelect, $memberJoin, $cond, $types, $params] = mapi_pledge_member_filters($conn);
     $memberAnd = $cond ? ' AND ' . implode(' AND ', $cond) : '';

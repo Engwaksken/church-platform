@@ -13,6 +13,13 @@ try{
  $action=$_POST['action']??$_GET['action']??'list';
  if($action==='list'){
    $month=s($_GET['month']??date('Y-m'));
+   $sunday=finance_scope_date();
+   if($sunday!==null){
+     // Not a top leader: only the latest Sunday, and no totals over time.
+     $rows=many("SELECT * FROM offertory WHERE service_date='$sunday' ORDER BY id DESC");
+     $total=array_sum(array_map(fn($r)=>(float)$r['total_amount'],$rows));
+     oj(true,'',['items'=>array_map(fn($r)=>offertory_with_names($conn,$r),$rows),'stats'=>['month_total'=>$total]]);
+   }
    $rows=many("SELECT * FROM offertory WHERE DATE_FORMAT(service_date,'%Y-%m')='$month' ORDER BY service_date DESC,id DESC");
    $stats=[
     'month_total'=>(float)(one("SELECT COALESCE(SUM(total_amount),0) t FROM offertory WHERE DATE_FORMAT(service_date,'%Y-%m')='$month'")['t']??0),
