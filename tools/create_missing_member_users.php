@@ -17,8 +17,9 @@ $created=[];$conn->begin_transaction();
 try{
  while($m=$res->fetch_assoc()){
   $username=unique_username($conn,(string)$m['full_name'],(string)$m['member_no']);
-  $plain=account_temp_password();
-  $hash=password_hash($plain,PASSWORD_DEFAULT);$full=trim((string)$m['full_name']);$role='member';$status=$m['status']==='Active'?'Active':'Inactive';
+  // The starting password is never stored; includes/member-login.php accepts it until the member creates their own.
+  $plain=LOGIN_DEFAULT_PASSWORD;
+  $hash=password_hash(account_temp_password(),PASSWORD_DEFAULT);$full=trim((string)$m['full_name']);$role='member';$status=$m['status']==='Active'?'Active':'Inactive';
   $s=$conn->prepare('INSERT INTO users(username,password,full_name,role,email,phone,status) VALUES(?,?,?,?,?,?,?)');
   $s->bind_param('sssssss',$username,$hash,$full,$role,$m['email'],$m['phone'],$status);$s->execute();$uid=(int)$conn->insert_id;$s->close();
   $s=$conn->prepare('UPDATE members SET user_id=? WHERE id=?');$mid=(int)$m['id'];$s->bind_param('ii',$uid,$mid);$s->execute();$s->close();

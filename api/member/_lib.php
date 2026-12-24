@@ -175,21 +175,22 @@ function mapi_find_account(mysqli $conn, string $identifier): ?array
 }
 
 /**
- * Active member account whose membership number matches $identifier. Pledge numbers do not sign in.
+ * Active member account whose member number or pledge number matches $identifier.
  * Returns null when nothing matches, or when the value matches two different members.
  */
 function mapi_find_member_account(mysqli $conn, string $identifier): ?array
 {
+    $pledge = mapi_column($conn, 'members', 'pledge_no') ? 'm.pledge_no=?' : '?=NULL';
     $rows = mapi_rows(
         $conn,
         "SELECT u.id AS user_id, u.password, m.id AS member_id
          FROM members m JOIN users u ON u.id=m.user_id
-         WHERE m.member_no=?
+         WHERE (m.member_no=? OR $pledge)
            AND LOWER(TRIM(COALESCE(u.status,'Active')))='active'
            AND LOWER(TRIM(COALESCE(m.status,'Active')))='active'
          LIMIT 2",
-        's',
-        [$identifier]
+        'ss',
+        [$identifier, $identifier]
     );
     return count($rows) === 1 ? $rows[0] : null;
 }
@@ -243,6 +244,10 @@ function mapi_auth(mysqli $conn): array
         [$hash]
     );
     if (!$session) mapi_fail(401, 'Your session has expired. Please sign in again.');
+    // Nothing opens until the member has created their own password.
+    if (!in_array((string)($_GET['action'] ?? ''), ['me', 'change_password', 'logout'], true) && login_must_change($conn, (int)$session['user_id'])) {
+        mapi_fail(403, 'Please create your own password first: open Profile, then Change password.');
+    }
     $id = (int)$session['token_id'];
     $stmt = $conn->prepare('UPDATE member_api_tokens SET last_used_at=NOW() WHERE id=?');
     $stmt->bind_param('i', $id);
@@ -350,6 +355,7 @@ function mapi_account(mysqli $conn, array $auth): array
         'phone' => (string)($user['phone'] ?? ''),
         'role' => $role,
         'is_member' => $auth['member_id'] > 0,
+        'must_change_password' => login_must_change($conn, $auth['user_id']),
         'is_staff' => $role !== '' && strtolower($role) !== 'member',
         'capabilities' => mapi_capabilities($conn, $auth),
     ];
@@ -421,10 +427,10 @@ function mapi_zone_source(mysqli $conn): ?array
 }
 
 /** Same password rules as the web member portal (member/profile.php). */
-function mapi_password_errors(string $current, string $new, string $confirm, string $currentHash): array
+function mapi_password_errors(bool $currentOk, string $new, string $confirm, string $currentHash): array
 {
     $errors = [];
-    if ($currentHash === '' || !password_verify($current, $currentHash)) $errors[] = 'Your current password is incorrect.';
+    if (!$currentOk) $errors[] = 'Your current password is incorrect.';
     return array_merge($errors, mapi_new_password_errors($new, $confirm, $currentHash));
 }
 

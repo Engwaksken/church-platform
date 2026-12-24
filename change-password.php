@@ -16,6 +16,13 @@ requireLogin();
 
 $userId = (int)($_SESSION['user_id'] ?? 0);
 $forced = !empty($_SESSION['must_change_password']);
+if ($forced && !login_must_change($conn, $userId)) {
+    // The password was already created somewhere else (the app or another browser): sign in again with that one.
+    $_SESSION = [];
+    session_regenerate_id(true);
+    $_SESSION['login_error'] = 'A password has already been created for this account. Please sign in with it.';
+    redirect(BASE_URL . 'index.php');
+}
 $error = '';
 $errors = [];
 
@@ -39,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $errors[] = 'Your current password is incorrect.';
             }
         }
-        if ($currentHash !== '' && password_verify($new, $currentHash)) {
+        if ($currentHash !== '' && login_is_current_password($conn, $userId, $new)) {
             $errors[] = 'The new password must be different from your current password.';
         }
 
@@ -53,6 +60,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->close();
             account_set_must_change($conn, $userId, false);
             unset($_SESSION['must_change_password']);
+            // Anyone who used the old password in the app is signed out.
+            if (login_table_exists($conn, 'member_api_tokens')) {
+                $stmt = $conn->prepare('UPDATE member_api_tokens SET revoked_at=NOW() WHERE user_id=? AND revoked_at IS NULL');
+                $stmt->bind_param('i', $userId);
+                $stmt->execute();
+                $stmt->close();
+            }
 
             if (function_exists('activity_log')) {
                 activity_log($conn, $userId, 'password_changed', $forced ? 'Temporary password replaced at first sign-in.' : 'Password changed.', []);
@@ -102,10 +116,10 @@ $csrfToken = login_csrf_token();
       <?php endif; ?>
     </div>
 
-    <h1 class="auth-title"><?= $forced ? 'Choose your own password' : 'Change your password' ?></h1>
+    <h1 class="auth-title"><?= $forced ? 'Create your password' : 'Change your password' ?></h1>
     <p class="auth-intro">
       <?php if ($forced): ?>
-        You signed in with a temporary password. Choose a new password to continue, <strong><?= h((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? '')) ?></strong>.
+        You signed in with a starting password. Create your own password to continue, <strong><?= h((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? '')) ?></strong>.
       <?php else: ?>
         Enter your current password and the new password you want to use.
       <?php endif; ?>

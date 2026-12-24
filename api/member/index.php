@@ -13,6 +13,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../config/config.php';
 require_once __DIR__ . '/../../includes/member-content-functions.php';
 require_once __DIR__ . '/../../includes/prayer-reminders.php';
+require_once __DIR__ . '/../../includes/member-login.php';
 require_once __DIR__ . '/_lib.php';
 require_once __DIR__ . '/../../includes/member-fields.php';
 require_once __DIR__ . '/_auth.php';
@@ -96,17 +97,10 @@ function mapi_action_branding(mysqli $conn): never
 function mapi_signed_in(mysqli $conn, int $userId, int $memberId, string $device): never
 {
     $token = mapi_issue_token($conn, $userId, $memberId, $device);
-    $mustChange = false;
-    try {
-        $flag = mapi_row($conn, 'SELECT must_change_password FROM users WHERE id=? LIMIT 1', 'i', [$userId]);
-        $mustChange = (int)($flag['must_change_password'] ?? 0) === 1;
-    } catch (Throwable $e) {
-        // Older database without the column: nothing to change.
-    }
     $auth = ['token_id' => 0, 'user_id' => $userId, 'member_id' => $memberId, 'role' => ''];
     mapi_ok([
         'token' => $token,
-        'must_change_password' => $mustChange,
+        'must_change_password' => login_must_change($conn, $userId),
         'expires_in_days' => MAPI_TOKEN_DAYS,
         'member' => mapi_profile($conn, $auth),
         'account' => mapi_account($conn, $auth),
@@ -120,29 +114,29 @@ function mapi_action_login(mysqli $conn): never
     $identifier = mapi_str($input, 'identifier', 190);
     $password = (string)($input['password'] ?? '');
     $device = mapi_str($input, 'device_name', 120);
-    if ($identifier === '' || $password === '') mapi_fail(422, 'Enter your membership number, username or email, and your password.');
+    if ($identifier === '' || $password === '') mapi_fail(422, 'Enter your member number, pledge number, username or email, and your password.');
 
     $key = mb_substr(mb_strtolower($identifier), 0, 80);
     if (mapi_is_locked($conn, $key)) mapi_fail(429, 'Too many failed attempts. Please wait ' . MAPI_LOCK_MINUTES . ' minutes and try again.');
 
-    $account = mapi_find_account($conn, $identifier);
-    // Verify against a dummy hash when no account matches so response time does not reveal valid numbers.
-    $hash = $account ? (string)$account['password'] : password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT);
-    if (!password_verify($password, $hash) || !$account) {
+    $match = login_match($conn, $identifier, $password);
+    if (!$match['user']) {
         mapi_record_failure($conn, $key);
-        mapi_fail(401, 'The sign-in details or password are incorrect.');
+        mapi_fail(401, $match['message'] ?? 'The sign-in details or password are incorrect.');
     }
     mapi_clear_failures($conn, $key);
-    $memberId = (int)$account['member_id'];
+    $memberId = mapi_member_id_for_user($conn, (int)$match['user']['id']);
+    $account = ['user_id' => (int)$match['user']['id'], 'member_id' => $memberId] + $match['user'];
 
     // The old guessable member password (Change@ + member number digits) no longer signs anyone in.
     if ($memberId > 0 && str_starts_with($password, 'Change@')) {
         $memberNo = (string)(mapi_row($conn, 'SELECT member_no FROM members WHERE id=? LIMIT 1', 'i', [$memberId])['member_no'] ?? '');
-        $base = 'Change@' . preg_replace('/\D+/', '', $memberNo);
-        if (in_array($password, [$base, $base . '@1234', $base . '1234'], true)) {
+        if (in_array($password, login_legacy_passwords($memberNo), true)) {
             mapi_fail(403, 'For your security, your starting password has been retired. Use "Forgot password" to choose a new one, or contact the church office.');
         }
     }
+
+    if ($match['default']) login_require_change($conn, $account['user_id']);
 
     // Plain members sign straight in; members with another role and staff confirm with an emailed code.
     if ($memberId > 0 && !mapi_has_other_role((string)($account['role'] ?? ''))) {
@@ -248,7 +242,7 @@ function mapi_action_change_password(mysqli $conn): never
     $new = (string)($input['new_password'] ?? '');
     $confirm = (string)($input['confirm_password'] ?? '');
     $user = mapi_row($conn, 'SELECT password FROM users WHERE id=? LIMIT 1', 'i', [$auth['user_id']]);
-    $errors = mapi_password_errors($current, $new, $confirm, (string)($user['password'] ?? ''));
+    $errors = mapi_password_errors(login_is_current_password($conn, $auth['user_id'], $current), $new, $confirm, (string)($user['password'] ?? ''));
     if ($errors) mapi_fail(422, implode(' ', $errors));
 
     $hash = password_hash($new, PASSWORD_DEFAULT);
@@ -281,7 +275,7 @@ function mapi_action_forgot_password(mysqli $conn): never
     mapi_require_method('POST');
     if (!mapi_table($conn, 'member_api_password_resets')) mapi_fail(503, 'Password reset is not set up yet. Please contact the church office.');
     $identifier = mapi_str(mapi_input(), 'identifier', 190);
-    if ($identifier === '') mapi_fail(422, 'Enter your membership number, username or email.');
+    if ($identifier === '') mapi_fail(422, 'Enter your member number, pledge number, username or email.');
 
     $key = mb_substr(mb_strtolower($identifier), 0, 80);
     $ip = mapi_client_ip();
