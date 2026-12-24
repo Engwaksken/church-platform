@@ -632,28 +632,22 @@ function mapi_action_giving(mysqli $conn): never
 {
     $auth = mapi_auth($conn);
     mapi_require_member($auth, 'Giving history is for member accounts.');
-    // Each giving type mapped to: table, date column, amount column, reference and description columns.
-    $types = [
-        'contributions' => ['contributions', 'contributed_on', 'amount', 'receipt_no', 'notes'],
-    ];
     $type = (string)($_GET['type'] ?? 'contributions');
     // Members follow their pledges, projects and events only; older app versions still ask for these.
     if (in_array($type, ['tithe', 'thanksgiving', 'offertory', 'good_samaritan'], true)) mapi_fail(403, 'This giving is between you and God, so it is not shown here. See your pledges and contributions instead.');
-    if (!isset($types[$type])) mapi_fail(422, 'Unknown giving type.');
-    [$table, $date, $amount, $reference, $description] = $types[$type];
-    if (!mapi_table($conn, $table)) mapi_ok(['type' => $type, 'total' => 0, 'items' => []]);
 
-    $items = mapi_rows($conn, "SELECT id, `$date` AS date, `$amount` AS amount, $reference AS reference,
-            $description AS description, payment_method
-        FROM `$table` WHERE member_id=? ORDER BY `$date` DESC, id DESC LIMIT 500", 'i', [$auth['member_id']]);
-    $total = 0.0;
-    foreach ($items as &$item) {
-        $item['id'] = (int)$item['id'];
-        $item['amount'] = (float)$item['amount'];
-        $total += $item['amount'];
+    // The same records as My Pledges & Support on the website: projects and campaigns, or events.
+    if ($type === 'contributions') {
+        $items = array_map(fn($r) => ['date' => $r['date'], 'amount' => (float)$r['amount'], 'reference' => $r['receipt_no'],
+            'description' => $r['project'], 'payment_method' => $r['payment_method']], mc_project_contributions($conn, $auth['member_id']));
+    } elseif ($type === 'events') {
+        $items = array_map(fn($r) => ['date' => $r['date'], 'amount' => (float)$r['amount_paid'], 'reference' => null,
+            'description' => $r['event'], 'payment_method' => null, 'kind' => $r['type'],
+            'amount_pledged' => $r['amount_pledged'] === '' ? null : (float)$r['amount_pledged']], mc_event_contributions($conn, $auth['member_id']));
+    } else {
+        mapi_fail(422, 'Unknown giving type.');
     }
-    unset($item);
-    mapi_ok(['type' => $type, 'total' => $total, 'items' => $items]);
+    mapi_ok(['type' => $type, 'total' => array_sum(array_column($items, 'amount')), 'items' => $items]);
 }
 
 function mapi_action_pledges(mysqli $conn): never

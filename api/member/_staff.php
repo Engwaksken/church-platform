@@ -519,8 +519,10 @@ function mapi_action_pledge_payments(mysqli $conn): never
         $start = mapi_valid_date($from) ? $from : '1900-01-01';
         $end = date('Y-m-d', strtotime((mapi_valid_date($to) ? $to : date('Y-m-d')) . ' +1 day'));
     }
-    if (!mapi_can_view_financials($conn, $auth['user_id'])) {
-        $start = finance_sunday();
+    // Set for staff who only see the latest Sunday, so the app can show the day instead of the month.
+    $sunday = mapi_can_view_financials($conn, $auth['user_id']) ? null : finance_sunday();
+    if ($sunday !== null) {
+        $start = $sunday;
         $end = date('Y-m-d', strtotime($start . ' +1 day'));
     }
     [$memberSelect, $memberJoin, $cond, $types, $params] = mapi_pledge_member_filters($conn);
@@ -543,5 +545,5 @@ function mapi_action_pledge_payments(mysqli $conn): never
         $total += $r['amount'];
     }
     unset($r);
-    mapi_ok(['items' => $items, 'month' => $month, 'total' => $total]);
+    mapi_ok(['items' => $items, 'month' => $month, 'sunday' => $sunday, 'total' => $total]);
 }

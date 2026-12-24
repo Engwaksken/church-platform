@@ -10,6 +10,7 @@ require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/_helpers.php';
 require_once __DIR__ . '/_listing.php';
 require_once __DIR__ . '/../includes/pledge-types.php';
+require_once __DIR__ . '/../includes/member-content-functions.php';
 require_permission('member.giving.view');
 
 $memberId = current_member_id();
@@ -38,28 +39,11 @@ if ($tab === 'pledges') {
     }
 } elseif ($tab === 'projects') {
     $note = 'What you have given to church projects and fundraising campaigns.';
-    if (mp_table($conn, 'contributions') && mp_table($conn, 'projects')) {
-        $rows = mp_rows($conn, "SELECT c.contributed_on AS date, COALESCE(pr.name,'Church project') AS project, c.amount, c.payment_method, c.receipt_no
-            FROM contributions c LEFT JOIN projects pr ON pr.id=c.project_id WHERE c.member_id=?", 'i', [$memberId]);
-    }
-    if (mp_table($conn, 'fundraising_collections') && mp_table($conn, 'fundraising')) {
-        $rows = array_merge($rows, mp_rows($conn, "SELECT fc.collection_date AS date, COALESCE(f.title,'Fundraising') AS project, fc.amount, fc.payment_method, fc.receipt_no
-            FROM fundraising_collections fc LEFT JOIN fundraising f ON f.id=fc.campaign_id WHERE fc.member_id=?", 'i', [$memberId]));
-    }
+    $rows = mc_project_contributions($conn, $memberId);
 } else {
     $note = 'Your event pledges and the event fees you have paid.';
-    foreach (my_pledges($conn, $memberId) as $p) {
-        if (($p['pledge_type'] ?? '') !== 'Event') continue;
-        $rows[] = ['date' => $p['pledge_date'], 'event' => pledge_purpose($p), 'type' => 'Pledge', 'amount_pledged' => $p['amount_pledged'], 'amount_paid' => $p['amount_paid']];
-    }
-    if (mp_has_col($conn, 'event_attendance', 'amount_paid')) {
-        foreach (mp_rows($conn, 'SELECT e.event_date AS date, e.title AS event, ea.amount_paid FROM event_attendance ea JOIN events e ON e.id=ea.event_id
-            WHERE ea.member_id=? AND ea.amount_paid>0', 'i', [$memberId]) as $fee) {
-            $rows[] = ['date' => $fee['date'], 'event' => $fee['event'], 'type' => 'Event fee', 'amount_pledged' => '', 'amount_paid' => $fee['amount_paid']];
-        }
-    }
+    $rows = mc_event_contributions($conn, $memberId);
 }
-if ($tab !== 'pledges') usort($rows, fn($a, $b) => strcmp((string)$b['date'], (string)$a['date']));
 
 $stats = [['label' => 'Records', 'value' => count($rows), 'icon' => 'fa-list']];
 if ($tab === 'pledges') $stats[] = ['label' => 'Balance Remaining', 'value' => array_sum(array_column($rows, 'balance')), 'icon' => 'fa-hourglass-half', 'money' => true];

@@ -218,3 +218,55 @@ function mc_service_summaries(mysqli $conn, int $memberId, int $limit = 20): arr
     }
     return $summaries;
 }
+
+/** Rows of a query about one member. */
+function mc_member_rows(mysqli $conn, string $sql, int $memberId): array
+{
+    $stmt = $conn->prepare($sql);
+    if (!$stmt) throw new RuntimeException($conn->error);
+    $stmt->bind_param('i', $memberId);
+    if (!$stmt->execute()) throw new RuntimeException($stmt->error);
+    $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+    return $rows;
+}
+
+/** What a member gave to projects and fundraising campaigns, newest first (My Pledges & Support, and the app). */
+function mc_project_contributions(mysqli $conn, int $memberId): array
+{
+    $rows = [];
+    if (access_table_exists($conn, 'contributions') && access_table_exists($conn, 'projects')) {
+        $rows = mc_member_rows($conn, "SELECT c.contributed_on AS date, COALESCE(pr.name,'Church project') AS project, c.amount, c.payment_method, c.receipt_no
+            FROM contributions c LEFT JOIN projects pr ON pr.id=c.project_id WHERE c.member_id=?", $memberId);
+    }
+    if (access_table_exists($conn, 'fundraising_collections') && access_table_exists($conn, 'fundraising')) {
+        $rows = array_merge($rows, mc_member_rows($conn, "SELECT fc.collection_date AS date, COALESCE(f.title,'Fundraising') AS project, fc.amount, fc.payment_method, fc.receipt_no
+            FROM fundraising_collections fc LEFT JOIN fundraising f ON f.id=fc.campaign_id WHERE fc.member_id=?", $memberId));
+    }
+    usort($rows, fn($a, $b) => strcmp((string)$b['date'], (string)$a['date']));
+    return $rows;
+}
+
+/** A member's event pledges and the event fees they paid, newest first. Needs includes/pledge-types.php. */
+function mc_event_contributions(mysqli $conn, int $memberId): array
+{
+    $rows = [];
+    if (access_table_exists($conn, 'pledges') && pledge_types_ready($conn)) {
+        [$typeSelect, $typeJoin] = pledge_purpose_sql($conn);
+        foreach (mc_member_rows($conn, "SELECT p.pledge_date, p.pledge_reason, p.amount_pledged, p.amount_paid $typeSelect
+            FROM pledges p $typeJoin WHERE p.member_id=? AND p.pledge_type='Event' AND p.status<>'Cancelled'", $memberId) as $p) {
+            $rows[] = ['date' => $p['pledge_date'], 'event' => pledge_purpose($p), 'type' => 'Pledge', 'amount_pledged' => $p['amount_pledged'], 'amount_paid' => $p['amount_paid']];
+        }
+    }
+    if (access_table_exists($conn, 'event_attendance') && access_table_exists($conn, 'events')) {
+        $column = $conn->query("SHOW COLUMNS FROM event_attendance LIKE 'amount_paid'");
+        if ($column && $column->num_rows > 0) {
+            foreach (mc_member_rows($conn, 'SELECT e.event_date, e.title, ea.amount_paid FROM event_attendance ea JOIN events e ON e.id=ea.event_id
+                WHERE ea.member_id=? AND ea.amount_paid>0', $memberId) as $fee) {
+                $rows[] = ['date' => $fee['event_date'], 'event' => $fee['title'], 'type' => 'Event fee', 'amount_pledged' => '', 'amount_paid' => $fee['amount_paid']];
+            }
+        }
+    }
+    usort($rows, fn($a, $b) => strcmp((string)$b['date'], (string)$a['date']));
+    return $rows;
+}
