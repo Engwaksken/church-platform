@@ -94,13 +94,15 @@ function mapi_action_branding(mysqli $conn): never
 }
 
 /** Token and profile returned after a successful sign-in. */
-function mapi_signed_in(mysqli $conn, int $userId, int $memberId, string $device): never
+function mapi_signed_in(mysqli $conn, int $userId, int $memberId, string $device, bool $confirmPhone = false): never
 {
     $token = mapi_issue_token($conn, $userId, $memberId, $device);
     $auth = ['token_id' => 0, 'user_id' => $userId, 'member_id' => $memberId, 'role' => ''];
     mapi_ok([
         'token' => $token,
         'must_change_password' => login_must_change($conn, $userId),
+        // The app asks for the phone number on file together with the new password.
+        'confirm_phone' => $confirmPhone,
         'expires_in_days' => MAPI_TOKEN_DAYS,
         'member' => mapi_profile($conn, $auth),
         'account' => mapi_account($conn, $auth),
@@ -140,7 +142,7 @@ function mapi_action_login(mysqli $conn): never
 
     // Plain members sign straight in; members with another role and staff confirm with an emailed code.
     if ($memberId > 0 && !mapi_has_other_role((string)($account['role'] ?? ''))) {
-        mapi_signed_in($conn, (int)$account['user_id'], $memberId, $device);
+        mapi_signed_in($conn, (int)$account['user_id'], $memberId, $device, $match['default'] && login_needs_phone($conn, $account['user_id'], $password));
     }
     $pending = mapi_start_login_code($conn, $account, $device);
     mapi_ok([
@@ -242,8 +244,21 @@ function mapi_action_change_password(mysqli $conn): never
     $new = (string)($input['new_password'] ?? '');
     $confirm = (string)($input['confirm_password'] ?? '');
     $user = mapi_row($conn, 'SELECT password FROM users WHERE id=? LIMIT 1', 'i', [$auth['user_id']]);
+    $phoneKey = login_phone_key($auth['user_id']);
+    $needsPhone = login_needs_phone($conn, $auth['user_id'], $current);
+    if ($needsPhone && mapi_str($input, 'phone', 40) === '') {
+        mapi_fail(422, 'Enter the phone number the church has for you. If the app does not ask for it, update the app or create your password on the church website.');
+    }
+    if ($needsPhone && mapi_is_locked($conn, $phoneKey)) mapi_fail(429, 'Too many failed attempts. Please wait ' . MAPI_LOCK_MINUTES . ' minutes and try again.');
     $errors = mapi_password_errors(login_is_current_password($conn, $auth['user_id'], $current), $new, $confirm, (string)($user['password'] ?? ''));
     if ($errors) mapi_fail(422, implode(' ', $errors));
+    if ($needsPhone) {
+        if (!login_phone_matches($conn, $auth['user_id'], mapi_str($input, 'phone', 40))) {
+            mapi_record_failure($conn, $phoneKey);
+            mapi_fail(422, LOGIN_PHONE_MISMATCH);
+        }
+        mapi_clear_failures($conn, $phoneKey);
+    }
 
     $hash = password_hash($new, PASSWORD_DEFAULT);
     $stmt = $conn->prepare('UPDATE users SET password=? WHERE id=?');

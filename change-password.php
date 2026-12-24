@@ -23,6 +23,7 @@ if ($forced && !login_must_change($conn, $userId)) {
     $_SESSION['login_error'] = 'A password has already been created for this account. Please sign in with it.';
     redirect(BASE_URL . 'index.php');
 }
+$askPhone = $forced && !empty($_SESSION['confirm_phone']);
 $error = '';
 $errors = [];
 
@@ -49,6 +50,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($currentHash !== '' && login_is_current_password($conn, $userId, $new)) {
             $errors[] = 'The new password must be different from your current password.';
         }
+        if ($askPhone && !$errors) {
+            $phoneKey = login_phone_key($userId);
+            if (login_is_locked($conn, $phoneKey)) {
+                $errors[] = 'Too many failed attempts. Please wait ' . LOGIN_LOCK_MINUTES . ' minutes and try again.';
+            } elseif (!login_phone_matches($conn, $userId, is_string($_POST['phone'] ?? null) ? $_POST['phone'] : '')) {
+                login_record_attempt($conn, $phoneKey, false);
+                $errors[] = LOGIN_PHONE_MISMATCH;
+            } else {
+                login_record_attempt($conn, $phoneKey, true);
+            }
+        }
 
         if ($errors) {
             $error = 'Please fix the following:';
@@ -59,7 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute();
             $stmt->close();
             account_set_must_change($conn, $userId, false);
-            unset($_SESSION['must_change_password']);
+            unset($_SESSION['must_change_password'], $_SESSION['confirm_phone']);
             // Anyone who used the old password in the app is signed out.
             if (login_table_exists($conn, 'member_api_tokens')) {
                 $stmt = $conn->prepare('UPDATE member_api_tokens SET revoked_at=NOW() WHERE user_id=? AND revoked_at IS NULL');
@@ -119,14 +131,14 @@ $csrfToken = login_csrf_token();
     <h1 class="auth-title"><?= $forced ? 'Create your password' : 'Change your password' ?></h1>
     <p class="auth-intro">
       <?php if ($forced): ?>
-        You signed in with a starting password. Create your own password to continue, <strong><?= h((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? '')) ?></strong>.
+        You signed in with a starting password. Create your own password to continue, <strong><?= h((string)($_SESSION['full_name'] ?? $_SESSION['username'] ?? '')) ?></strong>.<?php if ($askPhone): ?> To keep your account safe, first confirm your phone number.<?php endif; ?>
       <?php else: ?>
         Enter your current password and the new password you want to use.
       <?php endif; ?>
     </p>
 
     <?php if ($error !== ''): ?>
-      <div class="alert alert-danger" style="margin-bottom:18px;text-align:left;">
+      <div class="alert alert-danger" style="display:block;margin-bottom:18px;text-align:left;">
         <?= h($error) ?>
         <?php if ($errors): ?>
           <ul class="auth-errors"><?php foreach ($errors as $message): ?><li><?= h($message) ?></li><?php endforeach; ?></ul>
@@ -148,10 +160,17 @@ $csrfToken = login_csrf_token();
       </div>
       <?php endif; ?>
 
+      <?php if ($askPhone): ?>
+      <div class="form-group">
+        <label for="confirmPhone"><i class="fa fa-phone"></i> Your Phone Number</label>
+        <input type="tel" id="confirmPhone" name="phone" class="form-control" value="<?= h(is_string($_POST['phone'] ?? null) ? $_POST['phone'] : '') ?>" placeholder="The number the church has for you" required autofocus autocomplete="tel">
+      </div>
+      <?php endif; ?>
+
       <div class="form-group">
         <label for="newPassword"><i class="fa fa-key"></i> New Password</label>
         <div class="password-field-wrap">
-          <input type="password" id="newPassword" name="new_password" class="form-control password-field-input" minlength="8" required autofocus autocomplete="new-password">
+          <input type="password" id="newPassword" name="new_password" class="form-control password-field-input" minlength="8" required<?= $askPhone ? '' : ' autofocus' ?> autocomplete="new-password">
           <button type="button" class="password-toggle-btn" data-toggle-password="newPassword" aria-label="Show password" aria-pressed="false"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
         </div>
       </div>

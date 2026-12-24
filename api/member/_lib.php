@@ -347,6 +347,8 @@ function mapi_account(mysqli $conn, array $auth): array
     if (mapi_column($conn, 'users', 'phone')) $cols[] = 'phone';
     $user = mapi_row($conn, 'SELECT `' . implode('`,`', $cols) . '` FROM users WHERE id=? LIMIT 1', 'i', [$auth['user_id']]) ?? [];
     $role = trim((string)($user['role'] ?? ''));
+    $mustChange = login_must_change($conn, $auth['user_id']);
+    if ($mustChange) $user['email'] = $user['phone'] = '';
     return [
         'user_id' => (int)($user['id'] ?? 0),
         'username' => (string)($user['username'] ?? ''),
@@ -355,7 +357,7 @@ function mapi_account(mysqli $conn, array $auth): array
         'phone' => (string)($user['phone'] ?? ''),
         'role' => $role,
         'is_member' => $auth['member_id'] > 0,
-        'must_change_password' => login_must_change($conn, $auth['user_id']),
+        'must_change_password' => $mustChange,
         'is_staff' => $role !== '' && strtolower($role) !== 'member',
         'capabilities' => mapi_capabilities($conn, $auth),
     ];
@@ -367,6 +369,11 @@ function mapi_account(mysqli $conn, array $auth): array
  */
 function mapi_profile(mysqli $conn, array $auth): array
 {
+    if ($auth['member_id'] > 0 && login_must_change($conn, $auth['user_id'])) {
+        // Only the name until the member has confirmed who they are and created their own password.
+        $profile = mapi_member_profile($conn, $auth['member_id']);
+        return ['full_name' => $profile['full_name'], 'id' => $profile['id']] + array_fill_keys(array_keys($profile), null);
+    }
     if ($auth['member_id'] > 0) return mapi_member_profile($conn, $auth['member_id']);
     $account = mapi_account($conn, $auth);
     return [

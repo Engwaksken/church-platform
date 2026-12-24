@@ -930,7 +930,7 @@ try {
             'message'    => $result['email_sent']
                 ? 'Member registered. Their username and temporary password were emailed; they must change the password at first sign-in.'
                 : 'Member registered, but no welcome email was sent (no valid email address, or sending failed). Give them these details yourself - username: '
-                    . ($result['username'] ?? '') . ', temporary password: ' . ($result['temporary_password'] ?? '') . '. They must change it at first sign-in.',
+                    . ($result['username'] ?? '') . ', temporary password: ' . ($result['temporary_password'] ?? '') . '. They must confirm their phone number and create their own password at first sign-in.',
             'id'         => $result['id'],
             'member_no'  => $result['member_no'],
             'email_sent' => $result['email_sent'],

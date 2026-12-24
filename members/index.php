@@ -238,7 +238,7 @@ $exportQuery = http_build_query(array_filter(['search'=>$search,'status'=>$statu
     .member-stat-card strong{display:block;font-size:25px;line-height:1.1;color:#172033}.member-stat-card span{font-size:13px;color:#6b7280}
     .zone-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:0 0 16px}
     .zone-stat{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:#fff;border:1px solid var(--border,#e5e7eb);border-radius:12px;text-decoration:none;color:inherit}
-    .zone-stat.active,.zone-stat:hover{border-color:#2e3192;background:rgba(46,49,146,.04)}
+    .zone-stat.active,.zone-stat:hover{border-color:#2e3192;background:#f4f4fb}
     .zone-stat b{font-size:18px;color:#2e3192}.zone-stat small{display:block;color:#6b7280;margin-top:2px}
     @media(max-width:1100px){.member-stats-grid{grid-template-columns:repeat(2,1fr)}}
     /* Add Members modal: bulk rows */

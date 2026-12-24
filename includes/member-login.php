@@ -6,7 +6,7 @@ declare(strict_types=1);
  *
  * Members sign in with their member number or pledge number; everyone can use their username or email.
  * A member who has not chosen a password yet signs in with LOGIN_DEFAULT_PASSWORD and must then create their
- * own before anything else opens. It is never stored: it works only while users.must_change_password is 1 (or the
+ * own before anything else opens, confirming the phone number the church has for them. It is never stored: it works only while users.must_change_password is 1 (or the
  * account still has the retired "Change@..." password), and only for plain members, never for staff or leaders.
  */
 
@@ -101,17 +101,55 @@ function login_match(mysqli $conn, string $identity, string $password): array
     return ['user' => null, 'default' => false, 'message' => null];
 }
 
+/** The sign-in row for one user, or null when the account is not active. */
+function login_account(mysqli $conn, int $userId): ?array
+{
+    $username = (string)(login_rows($conn, 'SELECT username FROM users WHERE id=?', 'i', [$userId])[0]['username'] ?? '');
+    foreach (login_candidates($conn, $username) as $user) if ((int)$user['id'] === $userId) return $user;
+    return null;
+}
+
 /** Whether $password is this user's current password, counting the starting password while it is still allowed. */
 function login_is_current_password(mysqli $conn, int $userId, string $password): bool
 {
-    $row = login_rows($conn, 'SELECT username, password FROM users WHERE id=?', 'i', [$userId])[0] ?? null;
-    if (!$row) return false;
-    if (password_verify($password, (string)$row['password'])) return true;
+    $user = login_account($conn, $userId);
+    return $user && (password_verify($password, (string)$user['password']) || login_needs_phone($conn, $userId, $password));
+}
+
+/** True when the starting password was used by a member who must confirm their phone number before replacing it. */
+function login_needs_phone(mysqli $conn, int $userId, string $password): bool
+{
     if ($password !== LOGIN_DEFAULT_PASSWORD) return false;
-    foreach (login_candidates($conn, (string)$row['username']) as $user) {
-        if ((int)$user['id'] === $userId) return login_default_allowed($conn, $user);
+    $user = login_account($conn, $userId);
+    return $user && login_default_allowed($conn, $user);
+}
+
+const LOGIN_PHONE_MISMATCH = 'This is not the phone number the church has for you. Check it and try again, or ask the church office to update your number.';
+
+/** Failed phone checks are counted like failed sign-ins, under this name. */
+function login_phone_key(int $userId): string
+{
+    return 'phone:' . $userId;
+}
+
+/** Phone numbers in a text, as their last nine digits, so 0772 123456 and +256772123456 are the same. */
+function login_phone_numbers(string $text): array
+{
+    $numbers = [];
+    foreach (preg_split('~[/,;&|]|\bor\b|\band\b~i', $text) ?: [] as $part) {
+        $digits = (string)preg_replace('/\D+/', '', $part);
+        if (strlen($digits) >= 9) $numbers[] = substr($digits, -9);
     }
-    return false;
+    return $numbers;
+}
+
+/** True when $phone is a number on the member's record. False when the church has no number for them. */
+function login_phone_matches(mysqli $conn, int $userId, string $phone): bool
+{
+    $typed = login_phone_numbers($phone);
+    if (count($typed) !== 1) return false;
+    $row = login_rows($conn, 'SELECT phone FROM members WHERE user_id=? ORDER BY id LIMIT 1', 'i', [$userId])[0] ?? null;
+    return $row !== null && in_array($typed[0], login_phone_numbers((string)$row['phone']), true);
 }
 
 function login_must_change(mysqli $conn, int $userId): bool

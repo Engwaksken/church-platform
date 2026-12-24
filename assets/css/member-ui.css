@@ -327,3 +327,7 @@
 .nt-switches { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .nt-note { margin: 12px 0 0; color: var(--text-muted); font-size: 14px; }
 @media (max-width: 767px) { .nt-switches { gap: 6px 8px; } .nt-switches .nt-switch { gap: 6px; font-size: 13px; } .nt-save { width: 100%; min-height: 48px; justify-content: center; } }
+
+/* A clear edge, so cards stand out from the background graphics. */
+.mh-panel, .mw-week, .word-card, .mf-post, .mf-empty, .mp-card { border: 1px solid var(--border); }
+@media (max-width: 1000px) { .mf-aside .mh-panel { border: 0; } }

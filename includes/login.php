@@ -155,7 +155,7 @@ function login_start_authenticated_session(
     $_SESSION['email']     = (string)($user['email'] ?? '');
 
     /* Accounts created with a temporary password must change it before using the system. */
-    unset($_SESSION['must_change_password']);
+    unset($_SESSION['must_change_password'], $_SESSION['confirm_phone']);
     try {
         $flagCol = $conn->query("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'must_change_password'");
         if ($flagCol && $flagCol->num_rows > 0) {
@@ -497,6 +497,8 @@ function process_login(mysqli $conn, array $post): array
     /* Members keep the existing direct-login behavior. */
     if ($memberId > 0) {
         login_start_authenticated_session($conn, $user, 'password');
+        // The starting password is known to everyone, so change-password.php also asks for the member's phone number.
+        if ($match['default'] && login_needs_phone($conn, (int)$user['id'], $password)) $_SESSION['confirm_phone'] = 1;
 
         return [
             'success' => true,
