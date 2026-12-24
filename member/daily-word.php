@@ -4,10 +4,11 @@ $pageTitle = 'Word for Today';
 require_once __DIR__ . '/../config/config.php';
 requireLogin();
 require_once __DIR__ . '/../includes/member-content-functions.php';
+require_once __DIR__ . '/../includes/member-feed.php';
 
 // "I have read it" on this page and the home page.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (is_member_user() && hash_equals((string)($_SESSION['word_csrf'] ?? ''), (string)($_POST['csrf_token'] ?? '')) && !empty($_SESSION['word_csrf'])) {
+    if (is_member_user() && member_csrf_ok()) {
         mc_mark_word_read($conn, current_member_id());
     }
     redirect(BASE_URL . (($_POST['back'] ?? '') === 'home' ? 'dashboard.php' : 'member/daily-word.php'));
@@ -24,7 +25,7 @@ include __DIR__ . '/../includes/sidebar.php';
 ?>
 <div class="main-content"><?php include __DIR__ . '/../includes/topbar.php'; ?><div class="content-area">
 <div class="page-header"><div><h2><i class="fas fa-book-bible"></i> Word for Today</h2><p class="text-muted">Read it, think about it, and pray with it today.</p></div></div>
-<?php member_word_card($today, mc_word_reading($conn, current_member_id()), false); ?>
+<?php member_word_card($today, mc_word_reading($conn, current_member_id()), mc_word_amen($conn, current_member_id()), false); ?>
 <?php if ($verses): ?><h3 class="mh-title">More verses</h3><?php endif; ?>
 <?php foreach ($verses as $verse): ?>
 <details class="word-card">

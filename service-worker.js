@@ -1,4 +1,4 @@
-const CACHE_NAME = 'church-cms-shell-v1';
+const CACHE_NAME = 'church-cms-shell-v2';
 const SHELL_ASSETS = [
   '/offline.html',
   '/assets/css/style.css',

@@ -262,6 +262,8 @@ function mc_service_summaries(mysqli $conn, int $memberId, int $limit = 20): arr
     while ($result && $row = $result->fetch_assoc()) {
         $recording = trim((string)($row['recording_path'] ?? $row['recording_link'] ?? ''));
         if ($recording !== '' && !preg_match('~^https?://~i', $recording)) $recording = BASE_URL . ltrim($recording, '/');
+        $image = trim((string)($row['thumbnail_path'] ?? ''));
+        if ($image !== '' && !preg_match('~^https?://~i', $image)) $image = BASE_URL . ltrim($image, '/');
         $summary = [
             'id' => (int)$row['id'],
             'title' => (string)$row['service_title'],
@@ -273,6 +275,7 @@ function mc_service_summaries(mysqli $conn, int $memberId, int $limit = 20): arr
             'lessons' => trim((string)($row['lessons_learnt'] ?? '')),
             'recommendations' => trim((string)($row['recommendations'] ?? $row['recommendation_message'] ?? '')),
             'recording_url' => $recording,
+            'image_url' => $image,
         ];
         if ($summary['theme'] . $summary['readings'] . $summary['lessons'] . $summary['recommendations'] === '') continue;
         $summaries[] = $summary;
@@ -331,4 +334,82 @@ function mc_event_contributions(mysqli $conn, int $memberId): array
     }
     usort($rows, fn($a, $b) => strcmp((string)$b['date'], (string)$a['date']));
     return $rows;
+}
+
+/** Prayers for members: the church's published ones first, then the built-in ones (includes/daily-prayers.php). */
+function mc_prayers(mysqli $conn): array
+{
+    $prayers = [];
+    if (access_table_exists($conn, 'church_prayers')) {
+        $result = $conn->query("SELECT id, title, prayer_category, prayer_text, scripture_reference FROM church_prayers WHERE status='Published' ORDER BY prayer_category, title");
+        while ($result && $row = $result->fetch_assoc()) {
+            $prayers[] = ['key' => 'p' . $row['id'], 'category' => trim((string)$row['prayer_category']) ?: 'Church', 'title' => (string)$row['title'],
+                'text' => (string)$row['prayer_text'], 'reference' => trim((string)$row['scripture_reference'])];
+        }
+    }
+    foreach (require __DIR__ . '/daily-prayers.php' as [$key, $category, $title, $text, $reference]) {
+        $prayers[] = compact('key', 'category', 'title', 'text', 'reference');
+    }
+    return $prayers;
+}
+
+/** The prayer to offer now: a morning or evening one at those hours, otherwise a different one each day. */
+function mc_prayer_now(mysqli $conn, ?array $prayers = null): array
+{
+    $prayers ??= mc_prayers($conn);
+    $now = church_now();
+    $hour = (int)$now->format('G');
+    $time = $hour >= 4 && $hour < 11 ? 'morning' : ($hour >= 11 && $hour < 17 ? '' : 'evening');
+    $isTimed = static fn(array $p): bool => preg_match('/morning|evening|night/i', $p['category']) === 1;
+    $pool = array_values(array_filter($prayers, static fn($p) => $time === '' ? !$isTimed($p) : stripos($p['category'], $time) !== false));
+    if (!$pool) $pool = $prayers;
+    return $pool[(int)$now->format('z') % count($pool)];
+}
+
+/** Icon and colour for a prayer category: [Font Awesome icon, tone class]. */
+function mc_prayer_look(string $category): array
+{
+    $looks = ['morning' => ['fa-sun', 'gold'], 'midday|noon' => ['fa-cloud-sun', 'gold'], 'evening|night' => ['fa-moon', 'purple'], 'famil|child|marriage' => ['fa-people-roof', 'rose'],
+        'church|clergy' => ['fa-church', 'purple'], 'communit|nation|country' => ['fa-people-group', 'blue'], 'heal|sick' => ['fa-hand-holding-medical', 'green'], 'thank' => ['fa-heart', 'rose'],
+        'forgiv|repent|confess' => ['fa-dove', 'blue'], 'peace|worr' => ['fa-leaf', 'green'], 'work|stud|exam|school' => ['fa-briefcase', 'gold']];
+    foreach ($looks as $pattern => $look) if (preg_match("/$pattern/i", $category)) return $look;
+    return ['fa-hands-praying', 'purple'];
+}
+
+/** Amens for each key: how many, and whether this member is one of them. Empty for logins without a member record, and until database/member_amens.sql has been run. */
+function mc_amens(mysqli $conn, int $memberId, string $type, array $keys): array
+{
+    if (!$keys || $memberId <= 0 || !access_table_exists($conn, 'member_amens')) return [];
+    $amens = array_fill_keys($keys, ['count' => 0, 'mine' => false]);
+    $stmt = $conn->prepare('SELECT item_key, COUNT(*) total, SUM(member_id=?) mine FROM member_amens WHERE item_type=? AND item_key IN ('
+        . implode(',', array_fill(0, count($keys), '?')) . ') GROUP BY item_key');
+    $stmt->bind_param('is' . str_repeat('s', count($keys)), $memberId, $type, ...array_values($keys));
+    $stmt->execute();
+    foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $row) $amens[$row['item_key']] = ['count' => (int)$row['total'], 'mine' => (int)$row['mine'] > 0];
+    $stmt->close();
+    return $amens;
+}
+
+function mc_word_amen(mysqli $conn, int $memberId): ?array
+{
+    $today = church_now()->format('Y-m-d');
+    return mc_amens($conn, $memberId, 'word', [$today])[$today] ?? null;
+}
+
+/** Adds the member's Amen, or takes it back. Null when there is no such item for this member. */
+function mc_toggle_amen(mysqli $conn, int $memberId, string $type, string $key): ?array
+{
+    $exists = match ($type) {
+        'word' => $key === church_now()->format('Y-m-d'),
+        'prayer' => in_array($key, array_column(mc_prayers($conn), 'key'), true),
+        'summary' => in_array($key, array_map(static fn($s) => (string)$s['id'], mc_service_summaries($conn, $memberId, 200)), true),
+        default => false,
+    };
+    if (!$exists || $memberId <= 0 || !access_table_exists($conn, 'member_amens')) return null;
+    $mine = mc_amens($conn, $memberId, $type, [$key])[$key]['mine'];
+    $stmt = $conn->prepare($mine ? 'DELETE FROM member_amens WHERE item_type=? AND item_key=? AND member_id=?' : 'INSERT IGNORE INTO member_amens(item_type,item_key,member_id) VALUES(?,?,?)');
+    $stmt->bind_param('ssi', $type, $key, $memberId);
+    $stmt->execute();
+    $stmt->close();
+    return mc_amens($conn, $memberId, $type, [$key])[$key];
 }

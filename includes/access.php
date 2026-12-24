@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/error-page.php';
 function access_table_exists(mysqli $conn,string $table):bool{
     $safe=$conn->real_escape_string($table);
     $r=$conn->query("SHOW TABLES LIKE '{$safe}'");
@@ -35,10 +36,7 @@ function current_user_can(string $permission):bool{
 }
 function require_permission(string $permission):void{
     if(current_user_can($permission))return;
-    http_response_code(403);$ajax=strtolower($_SERVER['HTTP_X_REQUESTED_WITH']??'')==='xmlhttprequest'||str_contains(strtolower($_SERVER['CONTENT_TYPE']??''),'application/json');
-    if($ajax){header('Content-Type: application/json; charset=utf-8');echo json_encode(['success'=>false,'message'=>'Access denied.']);}
-    else{echo '<!doctype html><html><head><meta charset="utf-8"><title>Access denied</title></head><body style="font-family:Arial;padding:40px"><h2>Access denied</h2><p>You do not have permission to access this page.</p><p><a href="'.htmlspecialchars(BASE_URL.'dashboard.php').'">Return to dashboard</a></p></body></html>';}
-    exit;
+    app_error_page(403);
 }
 function enforce_member_read_only():void{
     if(!is_member_user())return;
@@ -48,7 +46,7 @@ function enforce_member_read_only():void{
     // Procurement applies its own role/department authorization in its endpoint.
     // Assigned procurement members and department leaders need to submit and decide requests.
     if(str_contains($path,'/procurement/process.php'))return;
-    $allowed=['/member/profile.php','/member/notebook.php','/member/appointments','/member/daily-word.php'];
+    $allowed=['/member/profile.php','/member/notebook.php','/member/appointments','/member/daily-word.php','/member/amen.php'];
     foreach($allowed as $needle)if(str_contains($path,$needle))return;
     http_response_code(403);header('Content-Type: application/json; charset=utf-8');echo json_encode(['success'=>false,'message'=>'Member accounts have view-only access.']);exit;
 }
@@ -136,18 +134,7 @@ function finance_scope_notice(): string
 
 function deny_access(string $message): never
 {
-    http_response_code(403);
-    $ajax = strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest'
-        || str_contains(strtolower($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json');
-    if ($ajax) {
-        header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['success' => false, 'message' => $message]);
-    } else {
-        header('Content-Type: text/html; charset=utf-8');
-        echo '<!doctype html><html><head><meta charset="utf-8"><title>Access denied</title></head><body style="font-family:Arial;padding:40px"><h2>Access denied</h2><p>'
-            . htmlspecialchars($message) . '</p><p><a href="' . htmlspecialchars(BASE_URL . 'dashboard.php') . '">Return to dashboard</a></p></body></html>';
-    }
-    exit;
+    app_error_page(403, $message);
 }
 
 /**

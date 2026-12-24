@@ -47,6 +47,8 @@ try {
         case 'update_profile':  mapi_action_update_profile($conn); break;
         case 'update_photo':    mapi_action_update_photo($conn); break;
         case 'dashboard':       mapi_action_dashboard($conn); break;
+        case 'prayers':         mapi_action_prayers($conn); break;
+        case 'amen':            mapi_action_amen($conn); break;
         case 'mark_word_read':  mapi_action_mark_word_read($conn); break;
         case 'daily_word':      mapi_action_daily_word($conn); break;
         case 'service_summaries': mapi_action_service_summaries($conn); break;
@@ -604,7 +606,9 @@ function mapi_action_dashboard(mysqli $conn): never
         'account' => mapi_account($conn, $auth),
         'verses' => mc_dashboard_verses($conn, 3),
         'word_reading' => mc_word_reading($conn, $memberId),
-        'service_summary' => mc_service_summaries($conn, $memberId, 1)[0] ?? null,
+        'word_amen' => mc_word_amen($conn, $memberId),
+        'prayer' => mc_prayer_now($conn),
+        'service_summary' => mapi_summaries($conn, $memberId, 1)[0] ?? null,
         'pledges' => $pledges,
         // An object even when empty: PHP would send an empty array as [], which the app cannot read as a map.
         'work' => (object)mapi_work_summary($conn, $auth),
@@ -618,7 +622,8 @@ function mapi_action_daily_word(mysqli $conn): never
 {
     $auth = mapi_auth($conn);
     $verses = mc_dashboard_verses($conn, 31);
-    mapi_ok(['today' => $verses[0] ?? null, 'items' => array_slice($verses, 1), 'reading' => mc_word_reading($conn, $auth['member_id'])]);
+    mapi_ok(['today' => $verses[0] ?? null, 'items' => array_slice($verses, 1), 'reading' => mc_word_reading($conn, $auth['member_id']),
+        'amen' => mc_word_amen($conn, $auth['member_id'])]);
 }
 
 /** The member has read the Word for today. */
@@ -635,7 +640,41 @@ function mapi_action_mark_word_read(mysqli $conn): never
 function mapi_action_service_summaries(mysqli $conn): never
 {
     $auth = mapi_auth($conn);
-    mapi_ok(['items' => mc_service_summaries($conn, $auth['member_id'], 50)]);
+    mapi_ok(['items' => mapi_summaries($conn, $auth['member_id'], 50)]);
+}
+
+/** Service summaries with their Amens; `amen` is null until database/member_amens.sql has been run. */
+function mapi_summaries(mysqli $conn, int $memberId, int $limit): array
+{
+    $items = mc_service_summaries($conn, $memberId, $limit);
+    $amens = mc_amens($conn, $memberId, 'summary', array_map(fn($s) => (string)$s['id'], $items));
+    foreach ($items as &$item) $item['amen'] = $amens[(string)$item['id']] ?? null;
+    unset($item);
+    return $items;
+}
+
+/** The Prayer Guide, with the prayer for this time of day. */
+function mapi_action_prayers(mysqli $conn): never
+{
+    $auth = mapi_auth($conn);
+    $prayers = mc_prayers($conn);
+    $now = mc_prayer_now($conn, $prayers);
+    $amens = mc_amens($conn, $auth['member_id'], 'prayer', array_column($prayers, 'key'));
+    foreach ($prayers as &$prayer) $prayer['amen'] = $amens[$prayer['key']] ?? null;
+    unset($prayer);
+    mapi_ok(['now' => $now['key'], 'items' => $prayers]);
+}
+
+/** Says Amen to the Word for today, a prayer or a service summary, or takes it back. */
+function mapi_action_amen(mysqli $conn): never
+{
+    mapi_require_method('POST');
+    $auth = mapi_auth($conn);
+    mapi_require_member($auth);
+    $in = mapi_input();
+    $amen = mc_toggle_amen($conn, $auth['member_id'], (string)($in['type'] ?? ''), (string)($in['key'] ?? ''));
+    if ($amen === null) mapi_fail(404, 'That is no longer available.');
+    mapi_ok(['amen' => $amen]);
 }
 
 /* ------------------------------------------------------------------ giving */

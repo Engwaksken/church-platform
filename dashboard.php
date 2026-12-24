@@ -39,9 +39,24 @@ if ($isMember) {
     $comingUp = mc_coming_up($conn);
     $notices = [];
     if (access_table_exists($conn, 'church_announcements')) {
-        $result = $conn->query("SELECT title, message FROM church_announcements WHERE status='Published' AND (publish_from IS NULL OR publish_from<=NOW()) AND (publish_until IS NULL OR publish_until>=NOW()) ORDER BY FIELD(priority,'Urgent','Important','Normal'), publish_from DESC, id DESC LIMIT 3");
+        $result = $conn->query("SELECT title, message, COALESCE(publish_from, created_at) AS posted_on FROM church_announcements WHERE status='Published' AND (publish_from IS NULL OR publish_from<=NOW()) AND (publish_until IS NULL OR publish_until>=NOW()) ORDER BY FIELD(priority,'Urgent','Important','Normal'), publish_from DESC, id DESC LIMIT 3");
         while ($result && $row = $result->fetch_assoc()) $notices[] = $row;
     }
+    $reading = mc_word_reading($conn, $memberId);
+    $prayerNow = mc_prayer_now($conn);
+    $summaryAmen = $latestService ? (mc_amens($conn, $memberId, 'summary', [(string)$latestService['id']])[(string)$latestService['id']] ?? null) : null;
+    // Circles at the top of the page; a gold ring means there is something new, or a program today or tomorrow.
+    $weekAgo = church_now()->modify('-7 days')->format('Y-m-d');
+    $stories = [
+        ['member/daily-word.php', 'fa-book-bible', 'Word', !($reading['read_today'] ?? false)],
+        ['member/prayers.php', 'fa-hands-praying', 'Pray', false],
+        ['member/service-summary.php', 'fa-church', 'Sunday', $latestService && $latestService['service_date'] >= $weekAgo],
+        ['member/hymns.php', 'fa-music', 'Songs', false],
+        ['member/programs.php', 'fa-calendar-days', 'Programs', $comingUp && (string)$comingUp[0]['date'] <= church_now()->modify('+1 day')->format('Y-m-d')],
+        ['member/announcements.php', 'fa-bullhorn', 'News', $notices && (string)$notices[0]['posted_on'] >= $weekAgo],
+        ['member/tips.php?dept=health', 'fa-heart-pulse', 'Health', false],
+        ['member/notebook.php', 'fa-pen', 'Notes', false],
+    ];
     $hour = (int)church_now()->format('G');
     $greeting = $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening');
     $memberFirstName = explode(' ', trim((string)($member['full_name'] ?? ($_SESSION['full_name'] ?? 'Member'))))[0];
@@ -77,22 +92,33 @@ if ($isMember) {
                 <span class="mh-no">Member No. <?= h((string)($member['member_no'] ?? '-')) ?></span>
             </div>
 
-            <?php member_word_card($word, mc_word_reading($conn, $memberId)); ?>
+            <nav class="mf-stories" aria-label="Today">
+                <?php foreach ($stories as [$page, $icon, $label, $isNew]): ?><a href="<?= h(BASE_URL . $page) ?>"<?= $isNew ? ' class="new"' : '' ?>><span><i class="fas <?= h($icon) ?>" aria-hidden="true"></i></span><?= h($label) ?></a><?php endforeach; ?>
+            </nav>
+
+            <?php member_word_card($word, $reading, mc_word_amen($conn, $memberId)); ?>
 
             <div class="mh-columns">
-                <section class="mh-panel mh-service">
-                    <div class="mh-panel-head"><h3>From our last service</h3><a href="<?= h(BASE_URL . 'member/service-summary.php') ?>">All summaries</a></div>
-                    <?php if ($latestService): ?>
-                        <h4><?= h($latestService['theme'] !== '' ? $latestService['theme'] : $latestService['title']) ?></h4>
-                        <p class="mh-meta"><?= h(implode(' · ', array_filter([date('l, j F', strtotime($latestService['service_date'])), $latestService['preacher']]))) ?></p>
-                        <?php foreach (['readings' => 'Readings', 'lessons' => 'What we learnt', 'recommendations' => 'Live it this week'] as $key => $label): if ($latestService[$key] === '') continue; ?>
-                            <h5><?= h($label) ?></h5><p><?= nl2br(h($latestService[$key])) ?></p>
-                        <?php endforeach; ?>
-                    <?php else: ?>
-                        <p class="mh-empty">The summary of our last service will appear here once it is published.</p>
-                    <?php endif; ?>
-                </section>
                 <div>
+                    <?php if ($latestService): member_service_post($latestService, $summaryAmen); else: ?>
+                    <div class="mf-empty"><i class="fas fa-church" aria-hidden="true"></i><h3>From our last service</h3><p>The message will appear here once it is published.</p></div>
+                    <?php endif; ?>
+                    <?php foreach ($notices as $notice): ?>
+                    <article class="mf-post">
+                        <header><span class="mf-avatar" aria-hidden="true"><i class="fas fa-bullhorn"></i></span><div><strong>Church news</strong><small><?= h(member_ago((string)$notice['posted_on'])) ?></small></div></header>
+                        <h3><?= h((string)$notice['title']) ?></h3>
+                        <div class="mf-text" data-clamp><?= nl2br(h(trim(strip_tags((string)$notice['message'])))) ?></div>
+                        <footer><?php member_share_button($notice['title'] . "\n" . trim(strip_tags((string)$notice['message']))); ?><a class="mf-action" href="<?= h(BASE_URL . 'member/announcements.php') ?>"><i class="fas fa-newspaper" aria-hidden="true"></i> <span>All news</span></a></footer>
+                    </article>
+                    <?php endforeach; ?>
+                </div>
+                <div>
+                    <section class="mh-panel mh-pray">
+                        <span><?= h($prayerNow['category']) ?></span>
+                        <h3><?= h($prayerNow['title']) ?></h3>
+                        <p><?= h(mb_strimwidth(preg_replace('/\s+/', ' ', $prayerNow['text']), 0, 120, '…')) ?></p>
+                        <a class="mp-start" href="<?= h(BASE_URL . 'member/prayers.php') ?>"><i class="fas fa-hands-praying" aria-hidden="true"></i> Pray now</a>
+                    </section>
                     <section class="mh-panel">
                         <div class="mh-panel-head"><h3>Coming up</h3><a href="<?= h(BASE_URL . 'member/programs.php') ?>">All programs</a></div>
                         <?php if ($comingUp): ?><ul class="mh-list"><?php foreach ($comingUp as $item): ?>
@@ -100,14 +126,6 @@ if ($isMember) {
                                 <div><strong><?= h((string)$item['title']) ?></strong><small><?= h(implode(' · ', array_filter([date('l', strtotime($item['date'])), $item['time'] ? date('g:i a', strtotime($item['time'])) : '', (string)$item['venue']]))) ?></small></div></li>
                         <?php endforeach; ?></ul><?php else: ?><p class="mh-empty">Nothing is planned yet.</p><?php endif; ?>
                     </section>
-                    <?php if ($notices): ?>
-                    <section class="mh-panel">
-                        <div class="mh-panel-head"><h3>Church news</h3><a href="<?= h(BASE_URL . 'member/announcements.php') ?>">All news</a></div>
-                        <ul class="mh-list"><?php foreach ($notices as $notice): ?>
-                            <li><div><strong><?= h((string)$notice['title']) ?></strong><small><?= h(mb_strimwidth(trim(strip_tags((string)$notice['message'])), 0, 110, '…')) ?></small></div></li>
-                        <?php endforeach; ?></ul>
-                    </section>
-                    <?php endif; ?>
                 </div>
             </div>
 
