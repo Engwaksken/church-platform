@@ -101,11 +101,11 @@
 }
 
 /* Story row */
-.mf-stories { display: flex; gap: 18px; margin: 0 0 18px; padding: 4px 2px 6px; overflow-x: auto; scrollbar-width: none; }
-.mf-stories::-webkit-scrollbar { display: none; }
+/* Every circle stays in view: they wrap instead of scrolling, four to a row on phones. */
+.mf-stories { display: flex; flex-wrap: wrap; gap: 14px 18px; margin: 0 0 18px; padding: 4px 2px 6px; }
 .mf-stories a { flex: 0 0 72px; color: var(--text); font-size: 13px; font-weight: 600; text-align: center; text-decoration: none; }
 .mf-stories span { display: grid; place-items: center; width: 66px; height: 66px; margin: 0 auto 6px; padding: 3px; border: 2px solid var(--border); border-radius: 50%; }
-.mf-stories i { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--primary-fade); color: var(--primary); font-size: 21px; }
+.mf-stories i { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--white); color: var(--primary); font-size: 21px; }
 .mf-stories .new span { border-color: var(--accent); }
 .mf-stories .new i { background: linear-gradient(135deg, var(--primary-dk), var(--primary-lt)); color: #fff; }
 
@@ -203,7 +203,7 @@
   /* The accessibility button sits above the bar, as a round icon. */
   .accessibility-widget { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
   .accessibility-launcher span { display: none; }
-  .mf-stories { gap: 10px; }
+  .mf-stories { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 4px; }
   .mf-post { padding: 16px 16px 4px; }
   .mf-post h3 { font-size: 20px; }
   .mp-now { padding: 26px 20px; }

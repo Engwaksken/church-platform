@@ -42,7 +42,8 @@ function app_error_page(int $code, ?string $message = null): never
 <title><?= $e($title) ?></title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f3f2f8;color:#1e1e2d;font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#ebe6f6;color:#1e1e2d;font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:url('<?= $home ?>assets/img/bg-rays.svg') top right/min(640px,90vw) no-repeat,url('<?= $home ?>assets/img/bg-hills.svg') bottom center/max(100%,1100px) auto no-repeat,url('<?= $home ?>assets/img/bg-crosses.svg')}
 main{width:100%;max-width:540px;overflow:hidden;border-radius:22px;background:#fff;text-align:center;box-shadow:0 10px 40px rgba(74,30,143,.16)}
 .top{padding:34px 24px 26px;background:linear-gradient(135deg,#330f6e,#6b35c7);color:#fff}
 .top svg{width:54px;height:54px;color:#f0c040}
