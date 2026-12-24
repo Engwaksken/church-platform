@@ -46,6 +46,9 @@ function mc_worship_pages(): array
 {
     return [
         'verses'           => ['label' => 'Bible Verses',     'icon' => 'fa-book-bible',  'href' => 'verses.php',           'permission' => 'bible_verses.manage'],
+        'faith'            => ['label' => 'Faith Lessons',    'icon' => 'fa-seedling',    'href' => 'faith.php',            'permission' => 'faith_content.manage'],
+        'testimonies'      => ['label' => 'Testimonies',      'icon' => 'fa-comment-dots', 'href' => 'fellowship.php?tab=testimonies', 'permission' => 'testimonies.manage'],
+        'requests'         => ['label' => 'Prayer Requests',  'icon' => 'fa-hands-praying', 'href' => 'fellowship.php?tab=requests', 'permission' => 'prayer_requests.manage'],
         'prayers'          => ['label' => 'Church Prayers',   'icon' => 'fa-praying-hands','href' => 'prayers.php',          'permission' => 'prayers.manage'],
         'order_of_service' => ['label' => 'Order of Service', 'icon' => 'fa-list-ol',     'href' => 'order-of-service.php', 'permission' => 'order_of_service.manage'],
         'hymns'            => ['label' => 'Church Songs',     'icon' => 'fa-music',       'href' => 'hymns.php',            'permission' => 'hymns.manage'],
@@ -218,14 +221,26 @@ function mc_word_reading(mysqli $conn, int $memberId): ?array
     return ['read_today' => $readToday, 'streak' => $streak, 'message' => $message, 'week' => $week, 'month' => $month, 'total' => $total];
 }
 
+/**
+ * SQL that leaves out entries meant for departments the member is not in. $map is the table of an entry's departments,
+ * $key its column for the entry, $id the entry's own id column. Member 0 gets only what is for everyone.
+ */
+function mc_audience_sql(mysqli $conn, string $map, string $key, string $id, int $memberId): string
+{
+    if (!access_table_exists($conn, $map)) return '';
+    $mine = access_table_exists($conn, 'department_members')
+        ? " OR EXISTS (SELECT 1 FROM $map ad JOIN department_members dm ON dm.dept_id=ad.department_id WHERE ad.$key=$id AND dm.member_id=$memberId)" : '';
+    return " AND (NOT EXISTS (SELECT 1 FROM $map ad WHERE ad.$key=$id)$mine)";
+}
+
 /** The next church programs and events, soonest first. */
-function mc_coming_up(mysqli $conn, int $limit = 4): array
+function mc_coming_up(mysqli $conn, int $limit = 4, int $memberId = 0): array
 {
     $today = church_now()->format('Y-m-d');
     $items = [];
     if (access_table_exists($conn, 'church_programs')) {
         $result = $conn->query("SELECT title, program_date AS date, start_time AS time, venue FROM church_programs
-            WHERE program_date>='$today' AND COALESCE(status,'Published') NOT IN ('Cancelled','Draft') ORDER BY program_date, start_time LIMIT $limit");
+            WHERE program_date>='$today' AND COALESCE(status,'Published') NOT IN ('Cancelled','Draft')" . mc_audience_sql($conn, 'church_program_departments', 'program_id', 'church_programs.id', $memberId) . " ORDER BY program_date, start_time LIMIT $limit");
         while ($result && $row = $result->fetch_assoc()) $items[] = $row;
     }
     if (access_table_exists($conn, 'events')) {
@@ -280,10 +295,15 @@ function mc_service_summaries(mysqli $conn, int $memberId, int $limit = 20): arr
             'readings' => trim((string)($row['readings'] ?? '')),
             'lessons' => trim((string)($row['lessons_learnt'] ?? '')),
             'recommendations' => trim((string)($row['recommendations'] ?? $row['recommendation_message'] ?? '')),
+            // Added by database/faith_growth.sql.
+            'sermon_title' => trim((string)($row['sermon_title'] ?? '')),
+            'memory_verse' => trim((string)($row['memory_verse'] ?? '')),
+            'questions' => trim((string)($row['reflection_questions'] ?? '')),
+            'prayer_points' => trim((string)($row['prayer_points'] ?? '')),
             'recording_url' => $recording,
             'image_url' => $image,
         ];
-        if ($summary['theme'] . $summary['readings'] . $summary['lessons'] . $summary['recommendations'] === '') continue;
+        if ($summary['theme'] . $summary['readings'] . $summary['lessons'] . $summary['recommendations'] . $summary['sermon_title'] . $summary['memory_verse'] . $summary['questions'] . $summary['prayer_points'] === '') continue;
         $summaries[] = $summary;
         if (count($summaries) >= $limit) break;
     }
@@ -402,12 +422,22 @@ function mc_word_amen(mysqli $conn, int $memberId): ?array
     return mc_amens($conn, $memberId, 'word', [$today])[$today] ?? null;
 }
 
+/** Whether members can see this faith lesson, testimony or shared prayer request. */
+function mc_fellowship_exists(mysqli $conn, string $type, string $key): bool
+{
+    [$table, $visible] = ['faith' => ['faith_content', "status='Published' AND (content_date IS NULL OR content_date<='" . church_now()->format('Y-m-d') . "')"],
+        'testimony' => ['member_testimonies', "status='Approved'"],
+        'request' => ['member_prayer_requests', "share_with='Church' AND on_wall=1 AND status IN ('Praying','Answered')"]][$type];
+    return ctype_digit($key) && access_table_exists($conn, $table) && $conn->query("SELECT 1 FROM $table WHERE id=" . (int)$key . " AND $visible LIMIT 1")->num_rows > 0;
+}
+
 /** Adds the member's Amen, or takes it back. Null when there is no such item for this member. */
 function mc_toggle_amen(mysqli $conn, int $memberId, string $type, string $key): ?array
 {
     $exists = match ($type) {
         'word' => $key === church_now()->format('Y-m-d'),
         'prayer' => in_array($key, array_column(mc_prayers($conn), 'key'), true),
+        'faith', 'testimony', 'request' => mc_fellowship_exists($conn, $type, $key),
         'summary' => in_array($key, array_map(static fn($s) => (string)$s['id'], mc_service_summaries($conn, $memberId, 200)), true),
         default => false,
     };

@@ -211,6 +211,8 @@ function mapi_action_record_collection(mysqli $conn): never
         $counted = mapi_str($input, 'counted_by', 120) ?: $myName;
         $witnessed = mapi_str($input, 'witnessed_by', 120);
         $total = $envelope + $loose + $extra;
+        // The table keeps one offertory for each service on a date.
+        if (mapi_row($conn, 'SELECT id FROM offertory WHERE service_date=? AND service_type=?', 'ss', [$date, $service])) mapi_fail(422, 'The offertory for this service has already been recorded. It can be changed on the website.');
         if (mapi_column($conn, 'offertory', 'recorded_by')) {
             // Who saved the entry, as on the website (database/offertory_recorded_by.sql).
             $st = $conn->prepare('INSERT INTO offertory (service_date,service_type,recorded_by,envelope_total,loose_total,total_amount,counted_by,witnessed_by,notes) VALUES (?,?,?,?,?,?,?,?,?)');
@@ -267,6 +269,8 @@ function mapi_action_record_collection(mysqli $conn): never
         $st->execute(); $id = $st->insert_id; $st->close();
         mapi_recalc_pledge($conn, $pledgeId);
     }
+    $table = ['contribution' => 'contributions', 'pledge_payment' => 'pledge_payments'][$type] ?? $type;
+    finance_log_saved($conn, $table, (int)$id, null, (int)$auth['user_id']);
     mapi_ok(['message' => 'Collection recorded.', 'id' => (int)$id, 'receipt_no' => $receipt]);
 }
 
@@ -433,7 +437,7 @@ function mapi_action_staff_pledges(mysqli $conn): never
 
 function mapi_action_pledge_detail(mysqli $conn): never
 {
-    mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
+    $auth = mapi_staff_auth($conn, 'pledges.view', 'Your account is not assigned to manage pledges.');
     $id = (int)($_GET['id'] ?? 0);
     $projectJoin = mapi_table($conn, 'projects') ? 'LEFT JOIN projects pr ON pr.id=p.project_id' : '';
     $projectName = $projectJoin ? 'pr.name' : 'NULL';
@@ -443,8 +447,10 @@ function mapi_action_pledge_detail(mysqli $conn): never
     $row = mapi_row($conn, "SELECT p.*, m.full_name, m.member_no, $phone, $projectName AS project_name $typeSelect $memberSelect
         FROM pledges p LEFT JOIN members m ON m.id=p.member_id $memberJoin $projectJoin $typeJoin WHERE p.id=? LIMIT 1", 'i', [$id]);
     if (!$row) mapi_fail(404, 'Pledge not found.');
+    // Staff who are not top leaders see the payments received since the latest Sunday, as on the website.
+    $since = mapi_can_view_financials($conn, $auth['user_id']) ? '1900-01-01' : finance_sunday();
     $payments = mapi_table($conn, 'pledge_payments')
-        ? mapi_rows($conn, 'SELECT id, amount, paid_on, method, receipt_no, notes FROM pledge_payments WHERE pledge_id=? ORDER BY paid_on DESC, id DESC', 'i', [$id])
+        ? mapi_rows($conn, 'SELECT id, amount, paid_on, method, receipt_no, notes FROM pledge_payments WHERE pledge_id=? AND paid_on>=? ORDER BY paid_on DESC, id DESC', 'is', [$id, $since])
         : [];
     foreach ($payments as &$pay) { $pay['id'] = (int)$pay['id']; $pay['amount'] = (float)$pay['amount']; }
     unset($pay);
@@ -501,6 +507,7 @@ function mapi_action_save_pledge(mysqli $conn): never
     $stmt->execute();
     $id = (int)$stmt->insert_id;
     $stmt->close();
+    finance_log_saved($conn, 'pledges', $id, null, (int)$auth['user_id']);
     mapi_ok(['message' => 'Pledge recorded successfully.', 'id' => $id, 'pledge_no' => $pledgeNo]);
 }
 

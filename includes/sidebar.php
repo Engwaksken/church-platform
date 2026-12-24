@@ -966,6 +966,39 @@ $memberId =
 
         navLink(
             $sidebarBaseUrl .
+            'member/grow.php',
+            'fa-seedling',
+            'Grow in Faith',
+            $dir,
+            $cur,
+            'grow.php',
+            'member.worship.view'
+        );
+
+        navLink(
+            $sidebarBaseUrl .
+            'member/testimonies.php',
+            'fa-comment-dots',
+            'Testimonies',
+            $dir,
+            $cur,
+            'testimonies.php',
+            'member.worship.view'
+        );
+
+        navLink(
+            $sidebarBaseUrl .
+            'member/prayer-requests.php',
+            'fa-hands-praying',
+            'Prayer Requests',
+            $dir,
+            $cur,
+            'prayer-requests.php',
+            'member.worship.view'
+        );
+
+        navLink(
+            $sidebarBaseUrl .
             'member/prayers.php',
             'fa-praying-hands',
             'Prayer Guide',
@@ -1781,6 +1814,9 @@ $memberId =
             || sidebar_can('order_of_service.manage')
             || sidebar_can('hymns.manage')
             || sidebar_can('word_reading.view')
+            || sidebar_can('faith_content.manage')
+            || sidebar_can('testimonies.manage')
+            || sidebar_can('prayer_requests.manage')
         ): ?>
 
         <?php sidebar_section(
@@ -1817,6 +1853,43 @@ $memberId =
             'education'
         );
 
+
+        navLink(
+            $sidebarBaseUrl .
+            'worship_resources/faith.php',
+            'fa-seedling',
+            'Faith Lessons',
+            $dir,
+            $cur,
+            'faith.php',
+            'faith_content.manage'
+        );
+
+        navLink(
+            $sidebarBaseUrl .
+            'worship_resources/fellowship.php?tab=testimonies',
+            'fa-comment-dots',
+            'Testimonies',
+            $dir,
+            $cur,
+            'fellowship.php',
+            'testimonies.manage',
+            'tab',
+            'testimonies'
+        );
+
+        navLink(
+            $sidebarBaseUrl .
+            'worship_resources/fellowship.php?tab=requests',
+            'fa-hands-praying',
+            'Prayer Requests',
+            $dir,
+            $cur,
+            'fellowship.php',
+            'prayer_requests.manage',
+            'tab',
+            'requests'
+        );
 
         navLink(
             $sidebarBaseUrl .
@@ -2134,6 +2207,16 @@ $memberId =
         <?php
 
         if (can_view_financials()) {
+            navLink(
+                $sidebarBaseUrl . 'reports/finance_log.php',
+                'fa-clock-rotate-left',
+                'Finance Activity Log',
+                $dir,
+                $cur,
+                'finance_log.php',
+                'reports.view'
+            );
+
             navLink(
                 $sidebarBaseUrl .
                 'reports/finance.php',

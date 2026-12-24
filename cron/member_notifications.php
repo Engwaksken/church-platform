@@ -59,9 +59,11 @@ if (mn_has_table($conn, 'events')) {
     }
 }
 
+// Programs for chosen departments are not announced to everyone.
+$forEveryone = mn_has_table($conn, 'church_program_departments') ? ' AND NOT EXISTS (SELECT 1 FROM church_program_departments d WHERE d.program_id=church_programs.id)' : '';
 if (mn_has_table($conn, 'church_programs')) {
     $rows = mn_rows($conn, "SELECT id, title, program_date, start_time, venue FROM church_programs
-        WHERE program_date>=CURDATE() AND COALESCE(status,'Scheduled') NOT IN ('Draft','Cancelled')");
+        WHERE program_date>=CURDATE() AND COALESCE(status,'Scheduled') NOT IN ('Draft','Cancelled')$forEveryone");
     foreach ($rows as $p) {
         $item('programs', 'program:' . $p['id'], 'Upcoming: ' . $p['title'], $when($p['program_date'], $p['start_time'], $p['venue']));
     }
@@ -94,6 +96,13 @@ if (!$init && (int)church_now()->format('G') >= 6) {
         $short($word['verse_text'], 400) . ($word['reflection'] !== '' ? "\n\n" . $short($word['reflection'], 300) : ''));
 }
 
+// Today's devotional, with the Word for today.
+if (!$init && (int)church_now()->format('G') >= 6) {
+    require_once __DIR__ . '/../includes/fellowship-functions.php';
+    $devotional = fw_today_devotional($conn, 0);
+    if ($devotional) $item('word', 'devotional:' . $devotional['id'], 'Today\'s devotional: ' . $devotional['title'], $short($devotional['body'], 300));
+}
+
 // Prayer time, to members who are signed in to the app. Skipped once they have answered the popup, during a snooze, or when more than
 // half an hour late. Not listed under Notifications in the app, so it is removed after a week.
 require_once __DIR__ . '/../includes/prayer-reminders.php';
@@ -115,7 +124,7 @@ if (!$init && pr_ready($conn)) {
 if (!$init && (int)date('G') >= 8) {
     if (mn_has_table($conn, 'church_programs')) {
         $rows = mn_rows($conn, "SELECT id, title, program_date, start_time, venue FROM church_programs
-            WHERE program_date=CURDATE() + INTERVAL 1 DAY AND COALESCE(status,'Scheduled') NOT IN ('Draft','Cancelled')");
+            WHERE program_date=CURDATE() + INTERVAL 1 DAY AND COALESCE(status,'Scheduled') NOT IN ('Draft','Cancelled')$forEveryone");
         foreach ($rows as $p) {
             $item('reminders', 'program_reminder:' . $p['id'], 'Tomorrow: ' . $p['title'], $when($p['program_date'], $p['start_time'], $p['venue']));
         }

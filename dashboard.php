@@ -23,10 +23,12 @@ if ($isMember) {
     $word = mc_daily_word($conn);
     require_once 'includes/member-word-card.php';
     $latestService = mc_service_summaries($conn, $memberId, 1)[0] ?? null;
-    $comingUp = mc_coming_up($conn);
+    $comingUp = mc_coming_up($conn, 4, $memberId);
+    require_once 'includes/fellowship-functions.php';
+    $devotional = fw_today_devotional($conn, $memberId);
     $notices = [];
     if (access_table_exists($conn, 'church_announcements')) {
-        $result = $conn->query("SELECT title, message, COALESCE(publish_from, created_at) AS posted_on FROM church_announcements WHERE status='Published' AND (publish_from IS NULL OR publish_from<=NOW()) AND (publish_until IS NULL OR publish_until>=NOW()) ORDER BY FIELD(priority,'Urgent','Important','Normal'), publish_from DESC, id DESC LIMIT 3");
+        $result = $conn->query("SELECT title, message, COALESCE(publish_from, created_at) AS posted_on FROM church_announcements WHERE status='Published' AND (publish_from IS NULL OR publish_from<=NOW()) AND (publish_until IS NULL OR publish_until>=NOW())" . mc_audience_sql($conn, 'church_announcement_departments', 'announcement_id', 'church_announcements.id', $memberId) . " ORDER BY FIELD(priority,'Urgent','Important','Normal'), publish_from DESC, id DESC LIMIT 3");
         while ($result && $row = $result->fetch_assoc()) $notices[] = $row;
     }
     $reading = mc_word_reading($conn, $memberId);
@@ -38,10 +40,10 @@ if ($isMember) {
         ['member/daily-word.php', 'fa-book-bible', 'Word', !($reading['read_today'] ?? false)],
         ['member/prayers.php', 'fa-hands-praying', 'Pray', false],
         ['member/service-summary.php', 'fa-church', 'Sunday', $latestService && $latestService['service_date'] >= $weekAgo],
-        ['member/hymns.php', 'fa-music', 'Songs', false],
+        ['member/grow.php', 'fa-seedling', 'Grow', $devotional && !($devotional['amen']['mine'] ?? false)],
+        ['member/testimonies.php', 'fa-comment-dots', 'Testimonies', false],
         ['member/programs.php', 'fa-calendar-days', 'Programs', $comingUp && (string)$comingUp[0]['date'] <= church_now()->modify('+1 day')->format('Y-m-d')],
         ['member/announcements.php', 'fa-bullhorn', 'News', $notices && (string)$notices[0]['posted_on'] >= $weekAgo],
-        ['member/tips.php?dept=health', 'fa-heart-pulse', 'Health', false],
         ['member/notebook.php', 'fa-pen', 'Notes', false],
     ];
     $hour = (int)church_now()->format('G');
@@ -68,6 +70,7 @@ if ($isMember) {
 
             <div class="mh-columns">
                 <div>
+                    <?php if ($devotional) member_faith_post($devotional); ?>
                     <?php if ($latestService): member_service_post($latestService, $summaryAmen); else: ?>
                     <div class="mf-empty"><i class="fas fa-church" aria-hidden="true"></i><h3>From our last service</h3><p>The message will appear here once it is published.</p></div>
                     <?php endif; ?>
@@ -87,6 +90,7 @@ if ($isMember) {
                         <p><?= h(mb_strimwidth(preg_replace('/\s+/', ' ', $prayerNow['text']), 0, 120, '…')) ?></p>
                         <a class="mp-start" href="<?= h(BASE_URL . 'member/prayers.php') ?>"><i class="fas fa-hands-praying" aria-hidden="true"></i> Pray now</a>
                         <a class="mh-times" href="<?= h(BASE_URL . 'member/notifications.php') ?>"><i class="fas fa-bell" aria-hidden="true"></i> My prayer times</a>
+                        <a class="mh-times" href="<?= h(BASE_URL . 'member/prayer-requests.php') ?>"><i class="fas fa-envelope-open-text" aria-hidden="true"></i> Ask for prayer</a>
                     </section>
                     <section class="mh-panel">
                         <div class="mh-panel-head"><h3>Coming up</h3><a href="<?= h(BASE_URL . 'member/programs.php') ?>">All programs</a></div>
