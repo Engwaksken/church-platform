@@ -38,7 +38,7 @@
   </section>
 </div>
 <script src="<?= BASE_URL ?>assets/js/main.js?v=<?= (int) @filemtime(__DIR__ . '/../assets/js/main.js') ?>"></script>
-<?php if (is_member_user() || basename(dirname((string)($_SERVER['SCRIPT_NAME'] ?? ''))) === 'member'): require_once __DIR__ . '/member-feed.php'; if (is_member_user()) member_tab_bar(); ?>
+<?php if (is_member_user() || basename(dirname((string)($_SERVER['SCRIPT_NAME'] ?? ''))) === 'member'): require_once __DIR__ . '/member-feed.php'; if (is_member_user()) { member_tab_bar(); member_prayer_popup($conn); } ?>
 <script src="<?= BASE_URL ?>assets/js/member-ui.js?v=<?= (int) @filemtime(__DIR__ . '/../assets/js/member-ui.js') ?>"></script>
 <?php endif; ?>
 <script src="<?= BASE_URL ?>assets/js/accessibility.js?v=3"></script>

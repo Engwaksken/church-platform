@@ -87,3 +87,22 @@ function member_tab_bar(): void
     </nav>
     <?php
 }
+
+/** The prayer time popup, hidden until assets/js/member-ui.js opens it at one of the member's prayer times. */
+function member_prayer_popup(mysqli $conn): void
+{
+    require_once __DIR__ . '/member-content-functions.php';
+    require_once __DIR__ . '/prayer-reminders.php';
+    $status = pr_status($conn, current_member_id());
+    if ($status === null) return;
+    ?>
+    <dialog class="pr-dialog" id="prayerReminder" aria-labelledby="prayerReminderTitle" data-url="<?= mf_e(BASE_URL . 'member/prayer-reminder.php') ?>" data-page="<?= mf_e(BASE_URL . 'member/prayers.php') ?>" data-token="<?= mf_e(member_csrf()) ?>" data-status="<?= mf_e(json_encode($status)) ?>">
+        <span class="pr-bell" aria-hidden="true"><i class="fas fa-hands-praying"></i></span>
+        <h2 id="prayerReminderTitle">It is time to pray</h2>
+        <p data-prayer-title></p>
+        <button type="button" class="mp-start" data-reminder="pray"><i class="fas fa-hands-praying" aria-hidden="true"></i> Pray now</button>
+        <div class="pr-later"><button type="button" data-reminder="snooze">In <?= PR_SNOOZE_MINUTES ?> minutes</button><button type="button" data-reminder="done">Not now</button></div>
+        <a href="<?= mf_e(BASE_URL . 'member/notifications.php') ?>">Change my prayer times</a>
+    </dialog>
+    <?php
+}

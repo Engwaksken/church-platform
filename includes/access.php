@@ -46,7 +46,7 @@ function enforce_member_read_only():void{
     // Procurement applies its own role/department authorization in its endpoint.
     // Assigned procurement members and department leaders need to submit and decide requests.
     if(str_contains($path,'/procurement/process.php'))return;
-    $allowed=['/member/profile.php','/member/notebook.php','/member/appointments','/member/daily-word.php','/member/amen.php'];
+    $allowed=['/member/profile.php','/member/notebook.php','/member/appointments','/member/daily-word.php','/member/amen.php','/member/notifications.php','/member/prayer-reminder.php'];
     foreach($allowed as $needle)if(str_contains($path,$needle))return;
     http_response_code(403);header('Content-Type: application/json; charset=utf-8');echo json_encode(['success'=>false,'message'=>'Member accounts have view-only access.']);exit;
 }

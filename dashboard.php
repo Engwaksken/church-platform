@@ -8,8 +8,6 @@ $isMember = function_exists('is_member_user') && is_member_user();
 if ($isMember) {
     $memberId = current_member_id();
     $member = null;
-    $eventCertificateCount = 0;
-    $pendingAppointmentCount = 0;
 
     if ($memberId > 0) {
         $stmt = $conn->prepare("SELECT m.* FROM members m WHERE m.id=? LIMIT 1");
@@ -19,17 +17,6 @@ if ($isMember) {
             $member = $stmt->get_result()->fetch_assoc() ?: null;
             $stmt->close();
         }
-    }
-
-    if ($memberId > 0 && access_table_exists($conn, 'event_certificates') && access_table_exists($conn, 'event_attendance')) {
-        require_once __DIR__ . '/events/certificate-functions.php';
-        event_certificate_ensure_payment_columns($conn);
-        $stmt = $conn->prepare('SELECT COUNT(*) total FROM event_certificates ec JOIN events e ON e.id=ec.event_id JOIN event_attendance ea ON ea.event_id=ec.event_id AND ea.member_id=ec.member_id AND ea.attended=1 WHERE ec.member_id=? AND ' . event_certificate_paid_sql('e', 'ea'));
-        if ($stmt) { $stmt->bind_param('i', $memberId); $stmt->execute(); $eventCertificateCount = (int)($stmt->get_result()->fetch_assoc()['total'] ?? 0); $stmt->close(); }
-    }
-    if ($memberId > 0 && access_table_exists($conn, 'appointment_requests')) {
-        $stmt = $conn->prepare("SELECT COUNT(*) total FROM appointment_requests WHERE member_id=? AND status='Pending'");
-        if ($stmt) { $stmt->bind_param('i', $memberId); $stmt->execute(); $pendingAppointmentCount = (int)($stmt->get_result()->fetch_assoc()['total'] ?? 0); $stmt->close(); }
     }
 
     require_once 'includes/member-content-functions.php';
@@ -60,25 +47,6 @@ if ($isMember) {
     $hour = (int)church_now()->format('G');
     $greeting = $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening');
     $memberFirstName = explode(' ', trim((string)($member['full_name'] ?? ($_SESSION['full_name'] ?? 'Member'))))[0];
-    // Shortcuts: page, icon, label, count to show, and whether it is about the Word.
-    $tiles = [
-        ['member/service-summary.php', 'fa-book-open', 'Service Summaries', 0, true],
-        ['member/prayers.php', 'fa-praying-hands', 'Prayer Guide', 0, true],
-        ['member/order-of-service.php', 'fa-list-ol', 'Order of Service', 0, true],
-        ['member/hymns.php', 'fa-music', 'Church Songs', 0, true],
-        ['member/services.php', 'fa-video', 'Live & Recorded', 0, true],
-        ['member/notebook.php', 'fa-book', 'My Notebook', 0, true],
-        ['member/events.php', 'fa-calendar-days', 'Church Events', 0, false],
-        ['member/appointments.php', 'fa-calendar-check', 'Appointments', $pendingAppointmentCount, false],
-        ['member/children.php', 'fa-child', 'My Children', 0, false],
-        ['member/attendance.php', 'fa-clipboard-check', 'My Attendance', 0, false],
-        ['member/event-certificates.php', 'fa-certificate', 'Certificates', $eventCertificateCount, false],
-        ['member/projects.php', 'fa-building-columns', 'Projects', 0, false],
-        ['member/tips.php?dept=health', 'fa-heart-pulse', 'Health Tips', 0, false],
-        ['member/tips.php?dept=education', 'fa-graduation-cap', 'Education Tips', 0, false],
-        ['member/giving.php', 'fa-handshake', 'Pledges & Support', 0, false],
-        ['member/profile.php', 'fa-circle-user', 'My Profile', 0, false],
-    ];
 
     include 'includes/header.php';
     include 'includes/sidebar.php';
@@ -118,6 +86,7 @@ if ($isMember) {
                         <h3><?= h($prayerNow['title']) ?></h3>
                         <p><?= h(mb_strimwidth(preg_replace('/\s+/', ' ', $prayerNow['text']), 0, 120, '…')) ?></p>
                         <a class="mp-start" href="<?= h(BASE_URL . 'member/prayers.php') ?>"><i class="fas fa-hands-praying" aria-hidden="true"></i> Pray now</a>
+                        <a class="mh-times" href="<?= h(BASE_URL . 'member/notifications.php') ?>"><i class="fas fa-bell" aria-hidden="true"></i> My prayer times</a>
                     </section>
                     <section class="mh-panel">
                         <div class="mh-panel-head"><h3>Coming up</h3><a href="<?= h(BASE_URL . 'member/programs.php') ?>">All programs</a></div>
@@ -129,14 +98,6 @@ if ($isMember) {
                 </div>
             </div>
 
-            <?php foreach ([['Grow in the Word', true], ['My church life', false]] as [$heading, $isWord]): ?>
-            <h3 class="mh-title"><?= h($heading) ?></h3>
-            <nav class="mh-tiles" aria-label="<?= h($heading) ?>">
-                <?php foreach ($tiles as [$page, $icon, $label, $count, $wordTile]): if ($wordTile !== $isWord) continue; ?>
-                <a href="<?= h(BASE_URL . $page) ?>"<?= $wordTile ? ' class="word"' : '' ?>><i class="fas <?= h($icon) ?>" aria-hidden="true"></i><span><?= h($label) ?></span><?php if ($count > 0): ?><em><?= number_format($count) ?></em><?php endif; ?></a>
-                <?php endforeach; ?>
-            </nav>
-            <?php endforeach; ?>
         </div>
     </div>
     <?php require_once 'includes/footer.php';

@@ -38,3 +38,14 @@ self.addEventListener('fetch', (event) => {
     }).catch(() => caches.match(request)));
   }
 });
+
+// Tapping a prayer time alert opens the prayer.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = event.notification.data && event.notification.data.url;
+  if (!url) return;
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then((windows) => {
+    const open = windows.find((client) => 'navigate' in client);
+    return open ? open.focus().then((client) => client.navigate(url)) : self.clients.openWindow(url);
+  }));
+});

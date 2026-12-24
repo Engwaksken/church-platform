@@ -94,6 +94,23 @@ if (!$init && (int)church_now()->format('G') >= 6) {
         $short($word['verse_text'], 400) . ($word['reflection'] !== '' ? "\n\n" . $short($word['reflection'], 300) : ''));
 }
 
+// Prayer time, to members who are signed in to the app. Skipped once they have answered the popup, during a snooze, or when more than
+// half an hour late. Not listed under Notifications in the app, so it is removed after a week.
+require_once __DIR__ . '/../includes/prayer-reminders.php';
+if (!$init && pr_ready($conn)) {
+    require_once __DIR__ . '/../includes/member-content-functions.php';
+    $prayer = mc_prayer_now($conn);
+    $withPhone = array_map(fn($r) => (int)$r['member_id'], mn_rows($conn, 'SELECT DISTINCT member_id FROM member_push_devices'));
+    foreach (array_intersect($withPhone, mn_recipients($conn)) as $memberId) {
+        $settings = pr_settings($conn, $memberId);
+        $current = pr_current_slot($settings, church_now());
+        if (!$current || $current['minutes'] >= 30 || !pr_due($settings, church_now())['due']) continue;
+        mn_enqueue($conn, $memberId, 'prayer', 'prayer:' . $current['slot'], 'It is time to pray', $prayer['title'], ['push']);
+        $queued++;
+    }
+    mn_exec($conn, "DELETE FROM member_notifications WHERE category='prayer' AND created_at < NOW() - INTERVAL 7 DAY");
+}
+
 // Day-before reminders, sent from 8 am. Not recorded on the first run, so tomorrow's still go out.
 if (!$init && (int)date('G') >= 8) {
     if (mn_has_table($conn, 'church_programs')) {

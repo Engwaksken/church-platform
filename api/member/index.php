@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../config/config.php';
 require_once __DIR__ . '/../../includes/member-content-functions.php';
+require_once __DIR__ . '/../../includes/prayer-reminders.php';
 require_once __DIR__ . '/_lib.php';
 require_once __DIR__ . '/../../includes/member-fields.php';
 require_once __DIR__ . '/_auth.php';
@@ -48,6 +49,7 @@ try {
         case 'update_photo':    mapi_action_update_photo($conn); break;
         case 'dashboard':       mapi_action_dashboard($conn); break;
         case 'prayers':         mapi_action_prayers($conn); break;
+        case 'prayer_reminder': mapi_action_prayer_reminder($conn); break;
         case 'amen':            mapi_action_amen($conn); break;
         case 'mark_word_read':  mapi_action_mark_word_read($conn); break;
         case 'daily_word':      mapi_action_daily_word($conn); break;
@@ -404,16 +406,12 @@ function mapi_action_notification_settings(mysqli $conn): never
     $prefs = mn_prefs($conn, $auth['member_id']);
     $categories = [];
     foreach (mn_categories() as $key => $c) {
-        $categories[] = ['key' => $key, 'label' => $c['label'], 'description' => $c['description']] + $prefs[$key];
+        $categories[] = ['key' => $key, 'label' => $c['label'], 'description' => $c['description'], 'channels' => $c['channels'] ?? MN_CHANNELS] + $prefs[$key];
     }
-    $contact = mn_contact($conn, $auth['member_id']);
     mapi_ok([
         'categories' => $categories,
-        'channels' => [
-            'push' => ['available' => mn_push_configured(), 'note' => mn_push_configured() ? null : 'Push notifications are not switched on by the church yet.'],
-            'email' => ['available' => $contact['email'] !== '', 'note' => $contact['email'] !== '' ? $contact['email'] : 'Add an email address to your profile to get emails.'],
-            'sms' => ['available' => $contact['phone'] !== '' && mn_sms_configured($conn), 'note' => $contact['phone'] === '' ? 'Add a phone number to your profile to get SMS.' : (mn_sms_configured($conn) ? $contact['phone'] : 'SMS is not switched on by the church yet.')],
-        ],
+        'channels' => mn_channels($conn, $auth['member_id']),
+        'prayer' => pr_ready($conn) ? array_intersect_key(pr_settings($conn, $auth['member_id']), ['popup' => 1, 'times' => 1, 'days' => 1]) : null,
     ]);
 }
 
@@ -423,9 +421,16 @@ function mapi_action_update_notification_settings(mysqli $conn): never
     $auth = mapi_auth($conn);
     mapi_require_member($auth, 'Notification settings are for member accounts.');
     mapi_require_notifications($conn);
-    $settings = mapi_input()['settings'] ?? null;
-    if (!is_array($settings)) mapi_fail(422, 'No settings were sent.');
-    mn_save_prefs($conn, $auth['member_id'], $settings);
+    $input = mapi_input();
+    $settings = $input['settings'] ?? null;
+    $prayer = $input['prayer'] ?? null;
+    if (!is_array($settings) && !is_array($prayer)) mapi_fail(422, 'No settings were sent.');
+    if (is_array($prayer)) {
+        if (!pr_ready($conn)) mapi_fail(503, 'Prayer reminders are not set up yet. Please contact the church office.');
+        $error = pr_save($conn, $auth['member_id'], $prayer['popup'] ?? false, $prayer['times'] ?? null, $prayer['days'] ?? null);
+        if ($error) mapi_fail(422, $error);
+    }
+    if (is_array($settings)) mn_save_prefs($conn, $auth['member_id'], $settings);
     mapi_ok(['message' => 'Your notification settings were saved.']);
 }
 
@@ -453,7 +458,7 @@ function mapi_action_notifications(mysqli $conn): never
     if ($auth['member_id'] <= 0) mapi_ok(['items' => [], 'unread' => 0]);
     mapi_require_notifications($conn);
     $items = mapi_rows($conn, "SELECT id, category, title, body, created_at, read_at FROM member_notifications
-        WHERE member_id=? AND ref_key NOT LIKE 'tithe:%' AND ref_key NOT LIKE 'thanksgiving:%' ORDER BY id DESC LIMIT 100", 'i', [$auth['member_id']]);
+        WHERE member_id=? AND ref_key NOT LIKE 'tithe:%' AND ref_key NOT LIKE 'thanksgiving:%' AND category<>'prayer' ORDER BY id DESC LIMIT 100", 'i', [$auth['member_id']]);
     $unread = 0;
     foreach ($items as &$n) {
         $n['id'] = (int)$n['id'];
@@ -663,6 +668,19 @@ function mapi_action_prayers(mysqli $conn): never
     foreach ($prayers as &$prayer) $prayer['amen'] = $amens[$prayer['key']] ?? null;
     unset($prayer);
     mapi_ok(['now' => $now['key'], 'items' => $prayers]);
+}
+
+/** Whether it is time to pray (`reminder` is null when the member has no popup). POST answer: done or snooze. */
+function mapi_action_prayer_reminder(mysqli $conn): never
+{
+    $auth = mapi_auth($conn);
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        mapi_require_member($auth);
+        $answer = mapi_input()['answer'] ?? '';
+        if (!in_array($answer, ['done', 'snooze'], true)) mapi_fail(422, 'Unknown answer.');
+        if (pr_ready($conn)) pr_answer($conn, $auth['member_id'], $answer);
+    }
+    mapi_ok(['reminder' => pr_status($conn, $auth['member_id'])]);
 }
 
 /** Says Amen to the Word for today, a prayer or a service summary, or takes it back. */

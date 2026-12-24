@@ -99,4 +99,89 @@
         });
         document.querySelector('[data-no-match]').hidden = shown > 0;
     });
+
+    // A link such as prayers?pray=morning opens that prayer.
+    const linkedPrayer = new URLSearchParams(location.search).get('pray');
+    if (linkedPrayer) openPrayer(linkedPrayer);
+
+    // Prayer time popup. The server decides when it is time, so every phone and tab agrees.
+    const reminder = document.getElementById('prayerReminder');
+    if (reminder) {
+        let status = JSON.parse(reminder.dataset.status);
+        let timer = 0;
+        const ask = async (answer) => {
+            const options = answer ? { method: 'POST', body: new URLSearchParams({ answer, csrf_token: reminder.dataset.token }) } : {};
+            const response = await fetch(reminder.dataset.url, { ...options, cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+            const data = await response.json();
+            if (!data.success) throw new Error(data.message);
+            status = data.reminder;
+        };
+        const alertInBackground = async () => {
+            if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
+            const registration = await navigator.serviceWorker.ready;
+            registration.showNotification('It is time to pray', { body: status.prayer.title, icon: '/assets/img/pwa-192.png', tag: 'prayer-time', data: { url: `${reminder.dataset.page}?pray=${encodeURIComponent(status.prayer.key)}` } });
+        };
+        const check = () => {
+            clearTimeout(timer);
+            if (!status) return;
+            if (!status.due) {
+                if (reminder.open) reminder.close();
+                if (status.next_in !== null) timer = setTimeout(refresh, (status.next_in + 1) * 1000);
+                return;
+            }
+            if (reminder.open) return;
+            alertInBackground();
+            // Do not interrupt typing, or a window that is already open.
+            if (document.activeElement?.matches('input, textarea, select') || document.querySelector('dialog[open], .notebook-modal.open')) {
+                timer = setTimeout(check, 30000);
+                return;
+            }
+            reminder.querySelector('[data-prayer-title]').textContent = status.prayer.title;
+            reminder.showModal();
+        };
+        const refresh = () => ask().then(check, () => { timer = setTimeout(refresh, 60000); });
+        const answer = async (value) => {
+            reminder.close();
+            try { await ask(value); check(); } catch (error) { timer = setTimeout(refresh, 60000); }
+        };
+        reminder.addEventListener('click', async (event) => {
+            const choice = event.target.closest('[data-reminder]')?.dataset.reminder;
+            if (!choice) return;
+            if (choice !== 'pray') return answer(choice);
+            const page = `${reminder.dataset.page}?pray=${encodeURIComponent(status.prayer.key)}`;
+            await answer('done');
+            location.href = page;
+        });
+        reminder.addEventListener('cancel', (event) => { event.preventDefault(); answer('done'); });
+        // Phones pause timers while the page is in the background.
+        document.addEventListener('visibilitychange', () => { if (!document.hidden && !reminder.open) refresh(); });
+        check();
+    }
+
+    // Notification settings page.
+    const times = document.querySelector('[data-times]');
+    if (times) {
+        const add = times.querySelector('[data-add-time]');
+        const template = times.querySelector('.nt-time').cloneNode(true);
+        const update = () => { add.hidden = times.querySelectorAll('.nt-time').length >= Number(times.dataset.max); };
+        times.addEventListener('click', (event) => {
+            if (event.target.closest('[data-remove-time]')) event.target.closest('.nt-time').remove();
+            else if (event.target.closest('[data-add-time]')) {
+                const time = template.cloneNode(true);
+                time.querySelector('input').value = '';
+                add.before(time);
+                time.querySelector('input').focus();
+            }
+            update();
+        });
+        update();
+    }
+    const browserAlerts = document.querySelector('[data-browser-alerts]');
+    if (browserAlerts && 'Notification' in window && navigator.serviceWorker && Notification.permission === 'default') {
+        browserAlerts.hidden = false;
+        browserAlerts.querySelector('button').addEventListener('click', async () => {
+            const answer = await Notification.requestPermission();
+            browserAlerts.textContent = answer === 'granted' ? 'Alerts are on in this browser.' : 'Alerts are off. You can allow them in your browser settings.';
+        });
+    }
 })();

@@ -1447,6 +1447,17 @@ $memberId =
             'member.profile.view'
         );
 
+        navLink(
+            $sidebarBaseUrl .
+            'member/notifications.php',
+            'fa-bell',
+            'Notification Settings',
+            $dir,
+            $cur,
+            'notifications.php',
+            'member.profile.view'
+        );
+
         require_once __DIR__ . '/procurement-functions.php';
         if (isset($conn) && $conn instanceof mysqli && pr_can_access($conn)) {
             navLink(
