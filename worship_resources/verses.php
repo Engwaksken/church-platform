@@ -21,7 +21,7 @@ $recordFlags = JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP;
 <div class="main-content"><?php include '../includes/topbar.php'; ?><div class="content-area">
 <?php ce_show_flash(); ?>
 <div class="church-page-head">
-    <div><h2><i class="fas fa-book-bible"></i> Bible Verses</h2><p>The Word for Today that members read first. A verse with a display date is shown on that day; on other days members get a different undated verse each day.</p></div>
+    <div><h2><i class="fas fa-book-bible"></i> Bible Verses</h2><p>The Word for Today that members read first. A verse with a display date is shown on that day. On every other day one is chosen automatically, from your undated verses and a built-in set, so there is always a Word for Today.</p></div>
     <?php if ($ready): ?><button type="button" class="btn btn-outline-primary" data-content-bulk="verses"><i class="fas fa-layer-group"></i> Add Multiple</button><button type="button" class="btn btn-primary" id="addBtn"><i class="fas fa-plus"></i> Add Verse</button><?php endif; ?>
 </div>
 <?php mc_worship_tabs('verses'); ?>

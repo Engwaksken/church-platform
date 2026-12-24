@@ -47,6 +47,7 @@ try {
         case 'update_profile':  mapi_action_update_profile($conn); break;
         case 'update_photo':    mapi_action_update_photo($conn); break;
         case 'dashboard':       mapi_action_dashboard($conn); break;
+        case 'mark_word_read':  mapi_action_mark_word_read($conn); break;
         case 'daily_word':      mapi_action_daily_word($conn); break;
         case 'service_summaries': mapi_action_service_summaries($conn); break;
         case 'giving':          mapi_action_giving($conn); break;
@@ -602,6 +603,7 @@ function mapi_action_dashboard(mysqli $conn): never
         'member' => mapi_profile($conn, $auth),
         'account' => mapi_account($conn, $auth),
         'verses' => mc_dashboard_verses($conn, 3),
+        'word_reading' => mc_word_reading($conn, $memberId),
         'service_summary' => mc_service_summaries($conn, $memberId, 1)[0] ?? null,
         'pledges' => $pledges,
         // An object even when empty: PHP would send an empty array as [], which the app cannot read as a map.
@@ -614,9 +616,19 @@ function mapi_action_dashboard(mysqli $conn): never
 /** The Word for today and recent verses. */
 function mapi_action_daily_word(mysqli $conn): never
 {
-    mapi_auth($conn);
+    $auth = mapi_auth($conn);
     $verses = mc_dashboard_verses($conn, 31);
-    mapi_ok(['today' => $verses[0] ?? null, 'items' => array_slice($verses, 1)]);
+    mapi_ok(['today' => $verses[0] ?? null, 'items' => array_slice($verses, 1), 'reading' => mc_word_reading($conn, $auth['member_id'])]);
+}
+
+/** The member has read the Word for today. */
+function mapi_action_mark_word_read(mysqli $conn): never
+{
+    mapi_require_method('POST');
+    $auth = mapi_auth($conn);
+    mapi_require_member($auth);
+    if (!mc_mark_word_read($conn, $auth['member_id'])) mapi_fail(503, 'Reading days are not set up yet. Please contact the church office.');
+    mapi_ok(['reading' => mc_word_reading($conn, $auth['member_id'])]);
 }
 
 /** What was taught at recent services. */
@@ -696,7 +708,7 @@ function mapi_upcoming_programs(mysqli $conn): array
     if (!mapi_table($conn, 'church_programs')) return [];
     return mapi_rows($conn, "SELECT id, title, description, program_date, start_time, end_time, venue, program_type, meeting_link, status
         FROM church_programs
-        WHERE program_date>=CURDATE() AND COALESCE(status,'Scheduled')<>'Cancelled'
+        WHERE program_date>=CURDATE() AND COALESCE(status,'Scheduled') NOT IN ('Cancelled','Draft')
         ORDER BY program_date, start_time, id LIMIT 100");
 }
 

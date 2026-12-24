@@ -8,9 +8,6 @@ $isMember = function_exists('is_member_user') && is_member_user();
 if ($isMember) {
     $memberId = current_member_id();
     $member = null;
-    $activeDepartmentCount = 0;
-    $upcomingProgramCount = 0;
-    $attendanceCount = 0;
     $eventCertificateCount = 0;
     $pendingAppointmentCount = 0;
 
@@ -24,18 +21,6 @@ if ($isMember) {
         }
     }
 
-    if ($memberId > 0 && access_table_exists($conn, 'department_members') && access_table_exists($conn, 'departments')) {
-        $stmt = $conn->prepare("SELECT COUNT(DISTINCT d.id) total FROM department_members dm JOIN departments d ON d.id=dm.dept_id JOIN members m ON m.id=dm.member_id WHERE dm.member_id=? AND COALESCE(m.status,'Active')='Active' AND COALESCE(d.status,'Active')='Active'");
-        if ($stmt) { $stmt->bind_param('i', $memberId); $stmt->execute(); $activeDepartmentCount = (int)($stmt->get_result()->fetch_assoc()['total'] ?? 0); $stmt->close(); }
-    }
-    if (access_table_exists($conn, 'church_programs')) {
-        $result = $conn->query("SELECT COUNT(*) total FROM church_programs WHERE program_date>=CURDATE() AND status='Scheduled'");
-        if ($result) $upcomingProgramCount = (int)($result->fetch_assoc()['total'] ?? 0);
-    }
-    if ($memberId > 0 && access_table_exists($conn, 'attendance')) {
-        $stmt = $conn->prepare('SELECT COUNT(*) total FROM attendance WHERE member_id=?');
-        if ($stmt) { $stmt->bind_param('i', $memberId); $stmt->execute(); $attendanceCount = (int)($stmt->get_result()->fetch_assoc()['total'] ?? 0); $stmt->close(); }
-    }
     if ($memberId > 0 && access_table_exists($conn, 'event_certificates') && access_table_exists($conn, 'event_attendance')) {
         require_once __DIR__ . '/events/certificate-functions.php';
         event_certificate_ensure_payment_columns($conn);
@@ -49,7 +34,36 @@ if ($isMember) {
 
     require_once 'includes/member-content-functions.php';
     $word = mc_daily_word($conn);
+    require_once 'includes/member-word-card.php';
     $latestService = mc_service_summaries($conn, $memberId, 1)[0] ?? null;
+    $comingUp = mc_coming_up($conn);
+    $notices = [];
+    if (access_table_exists($conn, 'church_announcements')) {
+        $result = $conn->query("SELECT title, message FROM church_announcements WHERE status='Published' AND (publish_from IS NULL OR publish_from<=NOW()) AND (publish_until IS NULL OR publish_until>=NOW()) ORDER BY FIELD(priority,'Urgent','Important','Normal'), publish_from DESC, id DESC LIMIT 3");
+        while ($result && $row = $result->fetch_assoc()) $notices[] = $row;
+    }
+    $hour = (int)church_now()->format('G');
+    $greeting = $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening');
+    $memberFirstName = explode(' ', trim((string)($member['full_name'] ?? ($_SESSION['full_name'] ?? 'Member'))))[0];
+    // Shortcuts: page, icon, label, count to show, and whether it is about the Word.
+    $tiles = [
+        ['member/service-summary.php', 'fa-book-open', 'Service Summaries', 0, true],
+        ['member/prayers.php', 'fa-praying-hands', 'Prayer Guide', 0, true],
+        ['member/order-of-service.php', 'fa-list-ol', 'Order of Service', 0, true],
+        ['member/hymns.php', 'fa-music', 'Church Songs', 0, true],
+        ['member/services.php', 'fa-video', 'Live & Recorded', 0, true],
+        ['member/notebook.php', 'fa-book', 'My Notebook', 0, true],
+        ['member/events.php', 'fa-calendar-days', 'Church Events', 0, false],
+        ['member/appointments.php', 'fa-calendar-check', 'Appointments', $pendingAppointmentCount, false],
+        ['member/children.php', 'fa-child', 'My Children', 0, false],
+        ['member/attendance.php', 'fa-clipboard-check', 'My Attendance', 0, false],
+        ['member/event-certificates.php', 'fa-certificate', 'Certificates', $eventCertificateCount, false],
+        ['member/projects.php', 'fa-building-columns', 'Projects', 0, false],
+        ['member/tips.php?dept=health', 'fa-heart-pulse', 'Health Tips', 0, false],
+        ['member/tips.php?dept=education', 'fa-graduation-cap', 'Education Tips', 0, false],
+        ['member/giving.php', 'fa-handshake', 'Pledges & Support', 0, false],
+        ['member/profile.php', 'fa-circle-user', 'My Profile', 0, false],
+    ];
 
     include 'includes/header.php';
     include 'includes/sidebar.php';
@@ -58,71 +72,55 @@ if ($isMember) {
         <?php include 'includes/topbar.php'; ?>
         <div class="content-area member-dashboard">
             <?= showFlash(); ?>
-            <div class="member-welcome">
+            <div class="mh-greet">
+                <div><h2><?= h($greeting . ', ' . $memberFirstName) ?></h2><p><?= church_now()->format('l, j F Y') ?></p></div>
+                <span class="mh-no">Member No. <?= h((string)($member['member_no'] ?? '-')) ?></span>
+            </div>
+
+            <?php member_word_card($word, mc_word_reading($conn, $memberId)); ?>
+
+            <div class="mh-columns">
+                <section class="mh-panel mh-service">
+                    <div class="mh-panel-head"><h3>From our last service</h3><a href="<?= h(BASE_URL . 'member/service-summary.php') ?>">All summaries</a></div>
+                    <?php if ($latestService): ?>
+                        <h4><?= h($latestService['theme'] !== '' ? $latestService['theme'] : $latestService['title']) ?></h4>
+                        <p class="mh-meta"><?= h(implode(' · ', array_filter([date('l, j F', strtotime($latestService['service_date'])), $latestService['preacher']]))) ?></p>
+                        <?php foreach (['readings' => 'Readings', 'lessons' => 'What we learnt', 'recommendations' => 'Live it this week'] as $key => $label): if ($latestService[$key] === '') continue; ?>
+                            <h5><?= h($label) ?></h5><p><?= nl2br(h($latestService[$key])) ?></p>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <p class="mh-empty">The summary of our last service will appear here once it is published.</p>
+                    <?php endif; ?>
+                </section>
                 <div>
-                    <h3>Welcome, <?= h(explode(' ', trim((string) ($member['full_name'] ?? ($_SESSION['full_name'] ?? 'Member'))))[0]) ?></h3>
-                    <p>Member No: <strong><?= h((string) ($member['member_no'] ?? '-')) ?></strong></p>
+                    <section class="mh-panel">
+                        <div class="mh-panel-head"><h3>Coming up</h3><a href="<?= h(BASE_URL . 'member/programs.php') ?>">All programs</a></div>
+                        <?php if ($comingUp): ?><ul class="mh-list"><?php foreach ($comingUp as $item): ?>
+                            <li><div class="mh-date"><b><?= date('j', strtotime($item['date'])) ?></b><span><?= date('M', strtotime($item['date'])) ?></span></div>
+                                <div><strong><?= h((string)$item['title']) ?></strong><small><?= h(implode(' · ', array_filter([date('l', strtotime($item['date'])), $item['time'] ? date('g:i a', strtotime($item['time'])) : '', (string)$item['venue']]))) ?></small></div></li>
+                        <?php endforeach; ?></ul><?php else: ?><p class="mh-empty">Nothing is planned yet.</p><?php endif; ?>
+                    </section>
+                    <?php if ($notices): ?>
+                    <section class="mh-panel">
+                        <div class="mh-panel-head"><h3>Church news</h3><a href="<?= h(BASE_URL . 'member/announcements.php') ?>">All news</a></div>
+                        <ul class="mh-list"><?php foreach ($notices as $notice): ?>
+                            <li><div><strong><?= h((string)$notice['title']) ?></strong><small><?= h(mb_strimwidth(trim(strip_tags((string)$notice['message'])), 0, 110, '…')) ?></small></div></li>
+                        <?php endforeach; ?></ul>
+                    </section>
+                    <?php endif; ?>
                 </div>
-                <i class="fas fa-church"></i>
             </div>
 
-            <section class="member-word">
-                <small><i class="fas fa-book-bible"></i> The Word for Today &middot; <?= church_now()->format('l, j F Y') ?></small>
-                <?php if ($word): ?>
-                    <blockquote><?= h($word['verse_text']) ?></blockquote>
-                    <p class="member-word-ref"><?= h($word['reference']) ?> <span>(<?= h($word['translation']) ?>)</span></p>
-                    <?php if ($word['reflection'] !== ''): ?><h4>Reflection</h4><p><?= nl2br(h($word['reflection'])) ?></p><?php endif; ?>
-                    <?php if ($word['prayer_point'] !== ''): ?><h4>Prayer</h4><p><?= nl2br(h($word['prayer_point'])) ?></p><?php endif; ?>
-                <?php else: ?>
-                    <p>Today&rsquo;s verse has not been published yet. You can still pray with the prayer guide.</p>
-                <?php endif; ?>
-                <div class="member-word-actions">
-                    <a class="btn btn-primary btn-sm" href="<?= h(BASE_URL.'member/daily-word.php') ?>"><i class="fas fa-book-open"></i> Earlier verses</a>
-                    <a class="btn btn-outline-primary btn-sm" href="<?= h(BASE_URL.'member/prayers.php') ?>"><i class="fas fa-praying-hands"></i> Prayer Guide</a>
-                    <a class="btn btn-outline-primary btn-sm" href="<?= h(BASE_URL.'member/notebook.php') ?>"><i class="fas fa-pen"></i> Write a note</a>
-                </div>
-            </section>
-
-            <?php if ($latestService): ?>
-            <section class="member-word member-service">
-                <small><i class="fas fa-church"></i> Service Summary &middot; <?= h(date('l, j F Y', strtotime($latestService['service_date']))) ?></small>
-                <h3><?= h($latestService['theme'] !== '' ? $latestService['theme'] : $latestService['title']) ?></h3>
-                <?php if ($latestService['preacher'] !== ''): ?><p class="member-word-ref"><span>Preacher:</span> <?= h($latestService['preacher']) ?></p><?php endif; ?>
-                <?php foreach (['readings' => 'Readings', 'lessons' => 'What we learnt', 'recommendations' => 'Live it this week'] as $key => $label): if ($latestService[$key] === '') continue; ?>
-                    <h4><?= h($label) ?></h4><p><?= nl2br(h($latestService[$key])) ?></p>
+            <?php foreach ([['Grow in the Word', true], ['My church life', false]] as [$heading, $isWord]): ?>
+            <h3 class="mh-title"><?= h($heading) ?></h3>
+            <nav class="mh-tiles" aria-label="<?= h($heading) ?>">
+                <?php foreach ($tiles as [$page, $icon, $label, $count, $wordTile]): if ($wordTile !== $isWord) continue; ?>
+                <a href="<?= h(BASE_URL . $page) ?>"<?= $wordTile ? ' class="word"' : '' ?>><i class="fas <?= h($icon) ?>" aria-hidden="true"></i><span><?= h($label) ?></span><?php if ($count > 0): ?><em><?= number_format($count) ?></em><?php endif; ?></a>
                 <?php endforeach; ?>
-                <div class="member-word-actions"><a class="btn btn-primary btn-sm" href="<?= h(BASE_URL.'member/service-summary.php') ?>"><i class="fas fa-list"></i> All service summaries</a></div>
-            </section>
-            <?php endif; ?>
-
-            <div class="stats-grid module-stats-grid">
-                <div class="stat-card"><span class="stat-icon"><i class="fas fa-sitemap"></i></span><div><strong class="stat-value"><?= number_format($activeDepartmentCount) ?></strong><span class="stat-label">Active Departments</span></div></div>
-                <div class="stat-card"><span class="stat-icon"><i class="fas fa-calendar-days"></i></span><div><strong class="stat-value"><?= number_format($upcomingProgramCount) ?></strong><span class="stat-label">Upcoming Programs</span></div></div>
-                <div class="stat-card"><span class="stat-icon"><i class="fas fa-clipboard-check"></i></span><div><strong class="stat-value"><?= number_format($attendanceCount) ?></strong><span class="stat-label">Attendance Records</span></div></div>
-                <a class="stat-card" href="<?= h(BASE_URL.'member/appointments.php') ?>"><span class="stat-icon"><i class="fas fa-calendar-check"></i></span><div><strong class="stat-value"><?= number_format($pendingAppointmentCount) ?></strong><span class="stat-label">Pending Appointments</span></div></a>
-            </div>
-
-            <div class="member-quick-grid">
-                <a href="<?= h(BASE_URL.'member/service-summary.php') ?>"><i class="fas fa-book-open"></i><span>Service Summaries</span></a>
-                <a href="<?= h(BASE_URL.'member/order-of-service.php') ?>"><i class="fas fa-list-ol"></i><span>Order of Service</span></a>
-                <a href="<?= h(BASE_URL.'member/hymns.php') ?>"><i class="fas fa-music"></i><span>Church Songs</span></a>
-                <a href="<?= h(BASE_URL.'member/services.php') ?>"><i class="fas fa-video"></i><span>Live &amp; Recorded Services</span></a>
-                <a href="<?= h(BASE_URL.'member/children.php') ?>"><i class="fas fa-child"></i><span>My Children</span></a>
-                <a href="<?= h(BASE_URL.'member/attendance.php') ?>"><i class="fas fa-calendar-check"></i><span>My Attendance</span></a>
-                <a href="<?= h(BASE_URL.'member/appointments.php') ?>"><i class="fas fa-calendar-check"></i><span>My Appointments</span></a>
-                <a href="<?= h(BASE_URL.'member/events.php') ?>"><i class="fas fa-calendar-alt"></i><span>Church Events</span></a>
-                <a href="<?= h(BASE_URL.'member/event-certificates.php') ?>"><i class="fas fa-certificate"></i><span>Event Certificates (<?= number_format($eventCertificateCount) ?>)</span></a>
-                <a href="<?= h(BASE_URL.'member/projects.php') ?>"><i class="fas fa-project-diagram"></i><span>Projects</span></a>
-                <a href="<?= h(BASE_URL.'member/tips.php?dept=health') ?>"><i class="fas fa-heart-pulse"></i><span>Health Tips</span></a>
-                <a href="<?= h(BASE_URL.'member/tips.php?dept=education') ?>"><i class="fas fa-graduation-cap"></i><span>Education Tips</span></a>
-                <a href="<?= h(BASE_URL.'member/giving.php') ?>"><i class="fas fa-handshake"></i><span>My Pledges &amp; Support</span></a>
-                <a href="<?= h(BASE_URL.'member/profile.php') ?>"><i class="fas fa-user-circle"></i><span>My Profile</span></a>
-            </div>
+            </nav>
+            <?php endforeach; ?>
         </div>
     </div>
-    <style>
-    .member-welcome{display:flex;justify-content:space-between;align-items:center;padding:22px 24px;border-radius:14px;background:linear-gradient(135deg,#4a1e8f,#7b3fcf);color:#fff;margin-bottom:20px}.member-welcome h3{margin:0 0 5px}.member-welcome p{margin:0}.member-welcome i{font-size:48px;opacity:.28}.member-quick-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.member-quick-grid a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;min-height:105px;border:1px solid #e1e4e8;border-radius:12px;background:#fff;text-decoration:none;color:#222;box-shadow:0 4px 12px rgba(20,30,40,.04)}.member-quick-grid a:hover{border-color:#4a1e8f;color:#4a1e8f}.member-quick-grid i{font-size:24px}.member-word{margin-bottom:20px;padding:20px 24px;border:1px solid #e1e4e8;border-left:4px solid #4a1e8f;border-radius:12px;background:#f7f3fd}.member-service{background:#fff}.member-word small{display:block;margin-bottom:10px;color:#4a1e8f;font-weight:700}.member-word blockquote{margin:0 0 8px;font-size:19px;line-height:1.6;font-style:italic;white-space:pre-wrap}.member-word h3{margin:0 0 6px}.member-word h4{margin:14px 0 4px;font-size:15px}.member-word p{margin:0;line-height:1.65}.member-word .member-word-ref{font-weight:700}.member-word-ref span{font-weight:400;color:#68707d}.member-word-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.member-dashboard .module-stats-grid{margin-bottom:20px}
-    </style>
     <?php require_once 'includes/footer.php';
     exit;
 }

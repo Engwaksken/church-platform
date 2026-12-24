@@ -151,20 +151,83 @@ function mc_published_verses(mysqli $conn): array
     return $verses;
 }
 
+/** Built-in verses (includes/daily-verses.php) in the same form as the church's own; their id is 0. */
+function mc_builtin_verses(): array
+{
+    return array_map(static fn(array $v): array => [
+        'id' => 0, 'reference' => $v[0], 'verse_text' => $v[1], 'translation' => 'KJV', 'display_date' => null,
+        'reflection' => $v[2], 'prayer_point' => $v[3],
+    ], require __DIR__ . '/daily-verses.php');
+}
+
 /**
- * The Word for today: the verse scheduled for today or, when none is, a different one each day from the
- * undated verses (or the earlier scheduled ones), so members always have something new to read.
+ * The Word for today: the verse scheduled for today or, when none is, an automatic one that changes every day,
+ * from the church's undated verses followed by the built-in ones. There is always one.
  */
-function mc_daily_word(mysqli $conn, ?array $verses = null): ?array
+function mc_daily_word(mysqli $conn, ?array $verses = null): array
 {
     $verses ??= mc_published_verses($conn);
     $today = church_now()->format('Y-m-d');
     foreach ($verses as $verse) if ($verse['display_date'] === $today) return $verse;
-    $pool = array_values(array_filter($verses, fn($v) => $v['display_date'] === null)) ?: $verses;
-    if (!$pool) return null;
-    usort($pool, fn($a, $b) => $a['id'] <=> $b['id']);
+    $own = array_values(array_filter($verses, fn($v) => $v['display_date'] === null));
+    usort($own, fn($a, $b) => $a['id'] <=> $b['id']);
+    $used = array_column($own, 'reference');
+    $pool = array_merge($own, array_values(array_filter(mc_builtin_verses(), fn($v) => !in_array($v['reference'], $used, true))));
     $day = (int)(new DateTimeImmutable('1970-01-01'))->diff(new DateTimeImmutable($today))->days;
     return $pool[$day % count($pool)];
+}
+
+/** Records that the member read the Word today. False until database/member_word_reads.sql has been run. */
+function mc_mark_word_read(mysqli $conn, int $memberId): bool
+{
+    if ($memberId <= 0 || !access_table_exists($conn, 'member_word_reads')) return false;
+    $today = church_now()->format('Y-m-d');
+    $stmt = $conn->prepare('INSERT IGNORE INTO member_word_reads(member_id,read_on) VALUES(?,?)');
+    $stmt->bind_param('is', $memberId, $today);
+    $ok = $stmt->execute();
+    $stmt->close();
+    return $ok;
+}
+
+/** The member's reading: this week (Sunday to Saturday), days in a row and a short message; null when not set up. */
+function mc_word_reading(mysqli $conn, int $memberId): ?array
+{
+    if ($memberId <= 0 || !access_table_exists($conn, 'member_word_reads')) return null;
+    $read = array_flip(array_column(mc_member_rows($conn, 'SELECT read_on FROM member_word_reads WHERE member_id=? ORDER BY read_on DESC LIMIT 400', $memberId), 'read_on'));
+    $now = church_now();
+    $today = $now->format('Y-m-d');
+    $readToday = isset($read[$today]);
+    // Today does not break the run until it is over.
+    $day = $readToday ? $now : $now->modify('-1 day');
+    for ($streak = 0; isset($read[$day->format('Y-m-d')]); $day = $day->modify('-1 day')) $streak++;
+
+    $sunday = $now->modify('-' . $now->format('w') . ' days');
+    $week = [];
+    for ($i = 0; $i < 7; $i++) {
+        $date = $sunday->modify("+$i days")->format('Y-m-d');
+        $week[] = ['date' => $date, 'read' => isset($read[$date]), 'today' => $date === $today];
+    }
+    if ($streak >= 2) $message = $readToday ? "$streak days in a row. Keep going!" : "$streak days in a row. Read today to keep going.";
+    else $message = $readToday ? 'Well done. See you again tomorrow!' : 'Take a moment with God today.';
+    return ['read_today' => $readToday, 'streak' => $streak, 'message' => $message, 'week' => $week];
+}
+
+/** The next church programs and events, soonest first. */
+function mc_coming_up(mysqli $conn, int $limit = 4): array
+{
+    $today = church_now()->format('Y-m-d');
+    $items = [];
+    if (access_table_exists($conn, 'church_programs')) {
+        $result = $conn->query("SELECT title, program_date AS date, start_time AS time, venue FROM church_programs
+            WHERE program_date>='$today' AND COALESCE(status,'Published') NOT IN ('Cancelled','Draft') ORDER BY program_date, start_time LIMIT $limit");
+        while ($result && $row = $result->fetch_assoc()) $items[] = $row;
+    }
+    if (access_table_exists($conn, 'events')) {
+        $result = $conn->query("SELECT title, event_date AS date, event_time AS time, venue FROM events WHERE event_date>='$today' ORDER BY event_date, event_time LIMIT $limit");
+        while ($result && $row = $result->fetch_assoc()) $items[] = $row;
+    }
+    usort($items, fn($a, $b) => strcmp($a['date'] . $a['time'], $b['date'] . $b['time']));
+    return array_slice($items, 0, $limit);
 }
 
 /** Verses for the dashboards and the app: the Word for today first, then other recent ones. */
@@ -172,7 +235,6 @@ function mc_dashboard_verses(mysqli $conn, int $limit = 3): array
 {
     $verses = mc_published_verses($conn);
     $today = mc_daily_word($conn, $verses);
-    if ($today === null) return [];
     $others = array_filter($verses, fn($v) => $v['id'] !== $today['id']);
     return array_slice(array_merge([$today], array_values($others)), 0, $limit);
 }

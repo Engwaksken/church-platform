@@ -8,7 +8,7 @@ require_permission('member.programs.view');
 $rows = [];
 if (mp_table($conn, 'church_programs')) {
     $programColumns = mp_cols($conn, 'church_programs');
-    $programWhere = in_array('status', $programColumns, true) ? " WHERE status <> 'Cancelled'" : '';
+    $programWhere = in_array('status', $programColumns, true) ? " WHERE status NOT IN ('Cancelled','Draft')" : '';
     $programOrder = array_values(array_filter(['program_date', 'start_time', 'id'], static fn($column) => in_array($column, $programColumns, true)));
     $rows = mp_rows($conn, 'SELECT * FROM church_programs' . $programWhere . ($programOrder ? ' ORDER BY ' . implode(', ', $programOrder) : ''));
 }

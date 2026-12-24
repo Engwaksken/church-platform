@@ -9,7 +9,6 @@ require_permission('member.services.view');
 $summaries = mc_service_summaries($conn, current_member_id(), 50);
 include __DIR__ . '/../includes/sidebar.php';
 ?>
-<link rel="stylesheet" href="<?= mp_h(BASE_URL . 'assets/css/member-word.css') ?>">
 <div class="main-content"><?php include __DIR__ . '/../includes/topbar.php'; ?><div class="content-area">
 <div class="page-header"><div><h2><i class="fas fa-book-open"></i> Service Summaries</h2><p class="text-muted">The readings, the message and how to live it through the week.</p></div></div>
 <?php if (!$summaries): ?><div class="alert alert-info">No service summaries have been published yet.</div><?php endif; ?>

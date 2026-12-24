@@ -90,10 +90,8 @@ require_once __DIR__ . '/../includes/access.php';
 if (!$init && (int)church_now()->format('G') >= 6) {
     require_once __DIR__ . '/../includes/member-content-functions.php';
     $word = mc_daily_word($conn);
-    if ($word) {
-        $item('word', 'daily_word:' . church_now()->format('Y-m-d'), 'Word for today: ' . $word['reference'],
-            $short($word['verse_text'], 400) . ($word['reflection'] !== '' ? "\n\n" . $short($word['reflection'], 300) : ''));
-    }
+    $item('word', 'daily_word:' . church_now()->format('Y-m-d'), 'Word for today: ' . $word['reference'],
+        $short($word['verse_text'], 400) . ($word['reflection'] !== '' ? "\n\n" . $short($word['reflection'], 300) : ''));
 }
 
 // Day-before reminders, sent from 8 am. Not recorded on the first run, so tomorrow's still go out.
