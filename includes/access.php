@@ -38,6 +38,17 @@ function require_permission(string $permission):void{
     if(current_user_can($permission))return;
     app_error_page(403);
 }
+/** For addresses that only answer page scripts: stops with a JSON message unless the signed-in user has the permission. */
+function require_permission_json(string $permission):void{
+    if(empty($_SESSION['user_id'])){$code=401;$message='Your session has expired. Please sign in again.';}
+    elseif(!empty($_SESSION['must_change_password'])){$code=403;$message='Create your own password first, then try again.';}
+    elseif(!current_user_can($permission)){$code=403;$message='Your account does not have access to this.';}
+    else return;
+    while(ob_get_level()>0)ob_end_clean();
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    exit(json_encode(['success'=>false,'message'=>$message]));
+}
 function enforce_member_read_only():void{
     if(!is_member_user())return;
     $method=strtoupper($_SERVER['REQUEST_METHOD']??'GET');

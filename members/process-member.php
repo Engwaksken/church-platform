@@ -24,6 +24,11 @@ if (!isset($conn) || !($conn instanceof mysqli)) {
 }
 $conn->set_charset('utf8mb4');
 
+// Member records are private: only signed-in users with access to Members get past this point.
+if (strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest') require_permission_json('members.view');
+requireLogin();
+enforce_current_page_permission();
+
 
 function json_out(array $payload): void
 {
@@ -189,13 +194,69 @@ function save_member_extras(mysqli $conn, int $memberId, array $data): void
     }
     $stmt->close();
 
-    // A member has one pledge number, so keep their pledges on the current one.
-    if ($pledgeParam !== null && table_exists($conn, 'pledges')) {
-        $stmt = $conn->prepare("UPDATE pledges SET pledge_no=? WHERE member_id=?");
-        $stmt->bind_param('si', $pledgeParam, $memberId);
-        $stmt->execute();
-        $stmt->close();
+    if ($pledgeParam !== null) sync_member_pledges($conn, $memberId, $pledgeParam);
+}
+
+/** A member has one pledge number, so keep their pledges on the current one. */
+function sync_member_pledges(mysqli $conn, int $memberId, string $pledgeNo): void
+{
+    if (!table_exists($conn, 'pledges')) return;
+    $stmt = $conn->prepare("UPDATE pledges SET pledge_no=? WHERE member_id=?");
+    $stmt->bind_param('si', $pledgeNo, $memberId);
+    $stmt->execute();
+    $stmt->close();
+}
+
+/**
+ * Sets the zone and/or pledge number of several members at once: all of them, or none if any is refused.
+ * Each row is ['id' => int, 'zone_id' => int, 'pledge_no' => string]; a zone or number left out stays as it is.
+ * Returns the problems by member id (empty when saved).
+ */
+function assign_members(mysqli $conn, array $rows): array
+{
+    $zt = zone_table($conn);
+    $hasZones = $zt && column_exists($conn, 'members', 'church_zone_id');
+    $errors = []; $numbers = []; $clean = [];
+    foreach ($rows as $row) {
+        $id = is_array($row) ? (int)($row['id'] ?? 0) : 0;
+        if (valid_id_or_null($conn, 'members', $id) === null) { $errors[$id] = 'Member not found.'; continue; }
+        $zoneId = (int)($row['zone_id'] ?? 0);
+        $no = is_scalar($row['pledge_no'] ?? '') ? clean_value($row['pledge_no'] ?? '') : '';
+        if ($zoneId > 0 && (!$hasZones || valid_id_or_null($conn, $zt, $zoneId) === null)) $errors[$id] = 'This zone no longer exists.';
+        if (mb_strlen($no) > 30) $errors[$id] = 'This pledge number is too long.';
+        if ($no !== '') {
+            $key = mb_strtolower($no);
+            if (isset($numbers[$key])) $errors[$id] = "Pledge number {$no} is used twice in this list.";
+            $numbers[$key] = $id;
+        }
+        $clean[$id] = [$zoneId, $no];
     }
+    if ($errors) return $errors;
+
+    $conn->begin_transaction();
+    try {
+        // Clear the numbers being replaced first, so members can swap numbers.
+        $clear = $conn->prepare('UPDATE members SET pledge_no=NULL WHERE id=?');
+        foreach ($clean as $id => [, $no]) if ($no !== '') { $clear->bind_param('i', $id); $clear->execute(); }
+        $clear->close();
+        foreach ($clean as $id => [$zoneId, $no]) {
+            if ($no !== '') {
+                if (member_fields_pledge_taken($conn, $no, $id)) { $errors[$id] = "Pledge number {$no} already belongs to another member."; continue; }
+                $stmt = $conn->prepare('UPDATE members SET pledge_no=? WHERE id=?');
+                $stmt->bind_param('si', $no, $id); $stmt->execute(); $stmt->close();
+                sync_member_pledges($conn, $id, $no);
+            }
+            if ($zoneId > 0) {
+                $stmt = $conn->prepare('UPDATE members SET church_zone_id=? WHERE id=?');
+                $stmt->bind_param('ii', $zoneId, $id); $stmt->execute(); $stmt->close();
+            }
+        }
+        if ($errors) $conn->rollback(); else $conn->commit();
+    } catch (Throwable $e) {
+        $conn->rollback();
+        throw $e;
+    }
+    return $errors;
 }
 
 function department_name(mysqli $conn, ?int $deptId): string
@@ -349,7 +410,7 @@ function insert_member(mysqli $conn, array $data): array
 /**
  * Fetch all members matching optional search/status filters (no pagination).
  */
-function fetch_all_members(mysqli $conn, string $search = '', string $status = '', string $dateFrom = '', string $dateTo = '', int $zoneId = 0, string $service = ''): array
+function fetch_all_members(mysqli $conn, string $search = '', string $status = '', string $dateFrom = '', string $dateTo = '', int $zoneId = 0, string $service = '', bool $noZone = false, bool $noPledge = false): array
 {
     $hasExtras = member_fields_ensure($conn);
     $extraSelect = $hasExtras ? 'm.pledge_no, m.service_attended,' : "'' AS pledge_no, '' AS service_attended,";
@@ -402,6 +463,8 @@ function fetch_all_members(mysqli $conn, string $search = '', string $status = '
         $where .= ' AND m.church_zone_id=?';
         $params[] = $zoneId; $types .= 'i';
     }
+    if ($noZone && $zoneJoin !== '') $where .= ' AND z.id IS NULL';
+    if ($noPledge && $hasExtras) $where .= " AND TRIM(COALESCE(m.pledge_no,''))=''";
     $service = member_service_name($service);
     if ($service !== '' && $hasExtras) {
         member_fields_fix_service_names($conn);
@@ -778,7 +841,7 @@ try {
         $service  = clean_value($_GET['service'] ?? '');
         if (!in_array($status, ['Active','Inactive',''], true)) $status = '';
 
-        $members  = fetch_all_members($conn, $search, $status, $dateFrom, $dateTo, $zoneId, $service);
+        $members  = fetch_all_members($conn, $search, $status, $dateFrom, $dateTo, $zoneId, $service, ($_GET['zone_id'] ?? '') === 'none', ($_GET['pledge'] ?? '') === 'none');
         $csvRows  = build_csv_rows($members);
         $filename = 'members_export_' . date('Ymd_His') . '.csv';
         csv_out($filename, $csvRows);
@@ -796,7 +859,7 @@ try {
         $service  = clean_value($_GET['service'] ?? '');
         if (!in_array($status, ['Active','Inactive',''], true)) $status = '';
 
-        $members  = fetch_all_members($conn, $search, $status, $dateFrom, $dateTo, $zoneId, $service);
+        $members  = fetch_all_members($conn, $search, $status, $dateFrom, $dateTo, $zoneId, $service, ($_GET['zone_id'] ?? '') === 'none', ($_GET['pledge'] ?? '') === 'none');
         $html     = build_pdf_html($members, $search, $status);
         $filename = 'members_report_' . date('Ymd_His') . '.pdf';
         pdf_out($filename, $html);
@@ -1085,6 +1148,25 @@ try {
         $ust = $conn->prepare('UPDATE users u INNER JOIN members m ON m.user_id=u.id SET u.full_name=?,u.email=?,u.phone=?,u.status=? WHERE m.id=?');
         if($ust){$ust->bind_param('ssssi',$fullName,$email,$phone,$userStatus,$id);$ust->execute();$ust->close();}
         json_out(['success' => true, 'message' => 'Member and linked login account updated successfully.']);
+    }
+
+    /* --------------------------------------------------------
+       ASSIGN ZONES / PLEDGE NUMBERS TO SEVERAL MEMBERS
+    -------------------------------------------------------- */
+    if ($action === 'next_pledge_numbers') {
+        $numbers = member_fields_next_pledge_numbers($conn, clean_value($_POST['start'] ?? ''), min(400, max(1, (int)($_POST['count'] ?? 1))));
+        if (!$numbers) json_out(['success' => false, 'message' => 'The first pledge number must end in a number, for example P-050.']);
+        json_out(['success' => true, 'numbers' => $numbers]);
+    }
+
+    if ($action === 'bulk_assign') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_out(['success' => false, 'message' => 'Invalid request.']);
+        $rows = json_decode((string)($_POST['rows'] ?? ''), true);
+        if (!is_array($rows) || !$rows) json_out(['success' => false, 'message' => 'Choose a zone or type a pledge number for at least one member.']);
+        if (count($rows) > 200) json_out(['success' => false, 'message' => 'Assign up to 200 members at a time.']);
+        $errors = assign_members($conn, $rows);
+        if ($errors) json_out(['success' => false, 'message' => 'Nothing was saved. Fix the members marked in red, then save again.', 'errors' => $errors]);
+        json_out(['success' => true, 'message' => count($rows) === 1 ? '1 member updated.' : count($rows) . ' members updated.']);
     }
 
     /* --------------------------------------------------------
