@@ -276,7 +276,7 @@ function youth_fetch_rows(mysqli $conn, string $search = ''): array
         FROM youth y
         {$join}
         {$where}
-        ORDER BY y.id DESC
+        ORDER BY " . ($join ? "TRIM(m.full_name), " : '') . "y.id
     ";
 
     $stmt = $conn->prepare($sql);
@@ -438,7 +438,7 @@ function youth_fetch_paginated(
             FROM youth y
             {$join}
             {$where}
-            ORDER BY y.id DESC
+            ORDER BY " . ($join ? "TRIM(m.full_name), " : '') . "y.id
             LIMIT ? OFFSET ?";
 
     $stmt = $conn->prepare($sql);
