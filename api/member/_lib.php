@@ -360,6 +360,8 @@ function mapi_account(mysqli $conn, array $auth): array
         'must_change_password' => $mustChange,
         'is_staff' => $role !== '' && strtolower($role) !== 'member',
         'capabilities' => mapi_capabilities($conn, $auth),
+        // Unions this member belongs to (fathers, mothers), for the My Family & Church menu.
+        'unions' => array_values(array_intersect(['fathers', 'mothers'], array_keys(fc_church_sections($conn, $auth['member_id'])))),
     ];
 }
 
